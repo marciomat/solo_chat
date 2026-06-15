@@ -6,6 +6,33 @@ interface TriggerPushRequest {
   message: PushPayload;
 }
 
+interface RoomAliasRequest {
+  alias?: string;
+  roomId?: string;
+}
+
+interface RoomAliasRecord {
+  roomId: string;
+  createdAt: number;
+}
+
+const ROOM_ALIAS_PATTERN = /^[a-z]+(?:_[a-z]+){2,7}$/;
+const JAZZ_ROOM_ID_PATTERN = /^co_z[A-Za-z0-9]+$/;
+
+function normalizeRoomAlias(alias: string): string {
+  return alias.trim().toLowerCase().replace(/[\s-]+/g, "_");
+}
+
+function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init.headers || {}),
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -32,24 +59,89 @@ export default {
     // VAPID public key endpoint (for PWA to fetch)
     if (url.pathname === "/vapid-public-key") {
       if (!env.VAPID_PUBLIC_KEY) {
-        return new Response(
-          JSON.stringify({ error: "VAPID not configured" }),
-          { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } }
-        );
+        return jsonResponse({ error: "VAPID not configured" }, {
+          status: 500,
+          headers: corsHeaders,
+        });
       }
-      return new Response(JSON.stringify({ key: env.VAPID_PUBLIC_KEY }), {
-        headers: { "Content-Type": "application/json", ...corsHeaders },
-      });
+      return jsonResponse({ key: env.VAPID_PUBLIC_KEY }, { headers: corsHeaders });
+    }
+
+    if (url.pathname.startsWith("/room-alias/") && request.method === "GET") {
+      if (!env.ROOM_ALIASES) {
+        return jsonResponse({ error: "Room aliases not configured" }, {
+          status: 503,
+          headers: corsHeaders,
+        });
+      }
+
+      const alias = normalizeRoomAlias(decodeURIComponent(url.pathname.replace("/room-alias/", "")));
+      if (!ROOM_ALIAS_PATTERN.test(alias)) {
+        return jsonResponse({ error: "Invalid room alias" }, {
+          status: 400,
+          headers: corsHeaders,
+        });
+      }
+
+      const record = await env.ROOM_ALIASES.get<RoomAliasRecord>(`alias:${alias}`, "json");
+      if (!record) {
+        return jsonResponse({ error: "Room alias not found" }, {
+          status: 404,
+          headers: corsHeaders,
+        });
+      }
+
+      return jsonResponse({ alias, roomId: record.roomId }, { headers: corsHeaders });
+    }
+
+    if (url.pathname === "/room-alias" && request.method === "POST") {
+      if (!env.ROOM_ALIASES) {
+        return jsonResponse({ error: "Room aliases not configured" }, {
+          status: 503,
+          headers: corsHeaders,
+        });
+      }
+
+      const body = await request.json() as RoomAliasRequest;
+      const alias = normalizeRoomAlias(body.alias || "");
+      const roomId = body.roomId || "";
+
+      if (!ROOM_ALIAS_PATTERN.test(alias)) {
+        return jsonResponse({ error: "Invalid room alias" }, {
+          status: 400,
+          headers: corsHeaders,
+        });
+      }
+
+      if (!JAZZ_ROOM_ID_PATTERN.test(roomId)) {
+        return jsonResponse({ error: "Invalid room ID" }, {
+          status: 400,
+          headers: corsHeaders,
+        });
+      }
+
+      const key = `alias:${alias}`;
+      const existingRecord = await env.ROOM_ALIASES.get<RoomAliasRecord>(key, "json");
+      if (existingRecord && existingRecord.roomId !== roomId) {
+        return jsonResponse({ error: "Room alias already exists" }, {
+          status: 409,
+          headers: corsHeaders,
+        });
+      }
+
+      await env.ROOM_ALIASES.put(key, JSON.stringify({ roomId, createdAt: Date.now() }));
+
+      return jsonResponse({ alias, roomId }, { headers: corsHeaders });
     }
 
     // Push notification trigger endpoint
     if (url.pathname === "/trigger-push" && request.method === "POST") {
       // Validate VAPID keys are configured
       if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
-        return new Response(
-          JSON.stringify({ error: "VAPID keys not configured" }),
-          { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } }
-        );
+        return jsonResponse({ error: "VAPID keys not configured" }, {
+          status: 500,
+          headers: corsHeaders,
+        });
       }
 
       try {
@@ -57,17 +149,17 @@ export default {
 
         // Validate request
         if (!body.subscriptions || !Array.isArray(body.subscriptions)) {
-          return new Response(
-            JSON.stringify({ error: "subscriptions array required" }),
-            { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
-          );
+          return jsonResponse({ error: "subscriptions array required" }, {
+            status: 400,
+            headers: corsHeaders,
+          });
         }
 
         if (!body.message || !body.message.title) {
-          return new Response(
-            JSON.stringify({ error: "message with title required" }),
-            { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
-          );
+          return jsonResponse({ error: "message with title required" }, {
+            status: 400,
+            headers: corsHeaders,
+          });
         }
 
         // Filter out invalid subscriptions
@@ -76,9 +168,9 @@ export default {
         );
 
         if (validSubscriptions.length === 0) {
-          return new Response(
-            JSON.stringify({ success: true, message: "No valid subscriptions to notify" }),
-            { headers: { "Content-Type": "application/json", ...corsHeaders } }
+          return jsonResponse(
+            { success: true, message: "No valid subscriptions to notify" },
+            { headers: corsHeaders }
           );
         }
 
@@ -90,23 +182,23 @@ export default {
           env.VAPID_PRIVATE_KEY
         );
 
-        return new Response(
-          JSON.stringify({
+        return jsonResponse(
+          {
             success: true,
             sent: result.successCount,
             failed: result.failureCount,
             expiredEndpoints: result.expiredSubscriptions,
-          }),
-          { headers: { "Content-Type": "application/json", ...corsHeaders } }
+          },
+          { headers: corsHeaders }
         );
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error";
         console.error("Trigger push error:", errorMessage);
 
-        return new Response(
-          JSON.stringify({ error: errorMessage }),
-          { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } }
-        );
+        return jsonResponse({ error: errorMessage }, {
+          status: 500,
+          headers: corsHeaders,
+        });
       }
     }
 

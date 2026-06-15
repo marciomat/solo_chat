@@ -90,6 +90,9 @@ export const ChatRoom = co.map({
   // Optional room name (users can set this)
   name: z.string().optional(),
 
+  // Optional friendly room alias used in share URLs
+  shareAlias: z.string().optional(),
+
   // When the chat was created (Unix timestamp)
   createdAt: z.number(),
 

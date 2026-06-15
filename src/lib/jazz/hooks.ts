@@ -103,13 +103,14 @@ export function useSendMessage(room: ChatRoomState) {
           if (subscriptions.length > 0) {
             const messagePreview = text.length > 100 ? text.substring(0, 100) + "..." : text;
             const roomId = room.$jazz?.id || room.id;
+            const shareRoomId = room.shareAlias || roomId;
             triggerPushNotifications(
               subscriptions,
               {
                 title: displayName || "New Message",
                 body: messagePreview || "Sent an image",
                 tag: `solo-${roomId}`,
-                url: `/chat?room=${roomId}`,
+                url: `/chat?room=${shareRoomId}`,
               },
               deviceId
             ).then(result => {

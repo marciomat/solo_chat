@@ -18,6 +18,13 @@ import { useTabVisibility } from "@/hooks/use-tab-visibility";
 import { stopTitleBlink } from "@/lib/notifications/tab-blink";
 import { Skeleton } from "@/components/ui/skeleton";
 import { setItem } from "@/lib/utils/storage";
+import {
+  isJazzRoomId,
+  isRoomAlias,
+  normalizeRoomAlias,
+  reserveGeneratedRoomAlias,
+  resolveRoomAlias,
+} from "@/lib/room-alias";
 
 const LAST_ROOM_KEY = "last-room-id";
 
@@ -65,14 +72,35 @@ function ChatPageContent() {
         
         // If we have a room ID in URL, try to load it
         if (roomParam) {
-          console.log("Joining room from URL:", roomParam);
+          const normalizedRoomParam = normalizeRoomAlias(roomParam);
+          console.log("Joining room from URL:", normalizedRoomParam);
+
+          let roomIdToLoad = normalizedRoomParam;
+          if (!isJazzRoomId(normalizedRoomParam)) {
+            if (!isRoomAlias(normalizedRoomParam)) {
+              router.push("/");
+              return;
+            }
+
+            const resolvedRoomId = await resolveRoomAlias(normalizedRoomParam).catch((error) => {
+              console.warn("[RoomAlias] Could not resolve room alias:", error);
+              return null;
+            });
+            if (!resolvedRoomId) {
+              router.push("/");
+              return;
+            }
+
+            roomIdToLoad = resolvedRoomId;
+          }
+
           try {
-            const existingRoom = await ChatRoom.load(roomParam as ID<ChatRoom>, {
+            const existingRoom = await ChatRoom.load(roomIdToLoad as ID<ChatRoom>, {
               resolve: { messages: true, participants: true },
             });
             if (existingRoom) {
               console.log("Room loaded successfully");
-              setRoomId(roomParam);
+              setRoomId(roomIdToLoad);
               roomInitialized.current = true;
               setIsSyncing(false);
               return;
@@ -113,9 +141,16 @@ function ChatPageContent() {
         
         const newRoomId = room.$jazz.id;
         console.log("Created room:", newRoomId);
+
+        const shareAlias = await reserveGeneratedRoomAlias(newRoomId);
+        if (shareAlias) {
+          room.$jazz.set("shareAlias", shareAlias);
+        } else {
+          console.warn("[RoomAlias] Could not reserve friendly room alias, using Jazz room ID");
+        }
         
         // Update URL so user can share it
-        updateUrlWithRoom(newRoomId);
+        updateUrlWithRoom(shareAlias ?? newRoomId);
         
         setRoomId(newRoomId);
         roomInitialized.current = true;
@@ -134,10 +169,16 @@ function ChatPageContent() {
   // Save the current room ID for auto-resume after app close
   useEffect(() => {
     if (roomId) {
-      console.log("[Chat] Saving room ID for auto-resume:", roomId);
-      setItem(LAST_ROOM_KEY, roomId);
+      const lastRoomId = roomParam && !isJazzRoomId(roomParam)
+        ? normalizeRoomAlias(roomParam)
+        : room?.$isLoaded && room.shareAlias
+          ? room.shareAlias
+          : roomId;
+
+      console.log("[Chat] Saving room ID for auto-resume:", lastRoomId);
+      setItem(LAST_ROOM_KEY, lastRoomId);
     }
-  }, [roomId]);
+  }, [roomId, roomParam, room]);
 
   // Add current device as participant if not already, and clean up duplicates
   useEffect(() => {

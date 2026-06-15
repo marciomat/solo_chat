@@ -15,6 +15,15 @@ custom_domain = true
 # - VAPID_PUBLIC_KEY
 # - VAPID_PRIVATE_KEY
 #
+# Room aliases need a KV namespace:
+#   wrangler kv:namespace create ROOM_ALIASES
+#   wrangler kv:namespace create ROOM_ALIASES --preview
+# Then add the generated ids:
+# [[kv_namespaces]]
+# binding = "ROOM_ALIASES"
+# id = "..."
+# preview_id = "..."
+#
 # Generate VAPID keys with: npm run generate-vapid
 # Then set them:
 #   wrangler secret put VAPID_PUBLIC_KEY

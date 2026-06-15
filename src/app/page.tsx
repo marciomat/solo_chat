@@ -9,6 +9,7 @@ import { InstallPrompt } from "@/components/layout/InstallPrompt";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { getUsername, setUsername } from "@/lib/utils/username";
 import { getItem } from "@/lib/utils/storage";
+import { isJazzRoomId, isRoomAlias, normalizeRoomAlias } from "@/lib/room-alias";
 
 const LAST_ROOM_KEY = "last-room-id";
 
@@ -62,8 +63,10 @@ export default function Home() {
     } catch {
       // Maybe it's just the room ID directly
       const trimmed = joinLink.trim();
-      if (trimmed.startsWith("co_z")) {
+      if (isJazzRoomId(trimmed)) {
         router.push(`/chat?room=${encodeURIComponent(trimmed)}`);
+      } else if (isRoomAlias(trimmed)) {
+        router.push(`/chat?room=${encodeURIComponent(normalizeRoomAlias(trimmed))}`);
       } else {
         setLinkError("Please paste a valid chat link or room ID");
       }
