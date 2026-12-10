@@ -11,6 +11,11 @@ JAZZ_PEER = "wss://cloud.jazz.tools"
 pattern = "solo-push.mmdev.uk"
 custom_domain = true
 
+[[kv_namespaces]]
+binding = "ROOM_ALIASES"
+id = "8248bfb533a54fa2890d6229970409f6"
+preview_id = "d387f3ebce2b4f6ba418d8e9ff6d6e19"
+
 # Secrets (set via wrangler secret put):
 # - VAPID_PUBLIC_KEY
 # - VAPID_PRIVATE_KEY
