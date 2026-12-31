@@ -1,8 +1,9 @@
 "use client";
 
 import { JazzProvider } from "jazz-tools/react";
-import { ReactNode } from "react";
+import { ReactNode, useEffect } from "react";
 import { AuthScreen } from "@/components/auth/AuthScreen";
+import { cleanupLegacyClassicData } from "@/lib/room/cleanup";
 
 function LoadingScreen() {
   return (
@@ -16,6 +17,10 @@ function LoadingScreen() {
 }
 
 export function SoloJazzProvider({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    void cleanupLegacyClassicData();
+  }, []);
+
   return (
     <JazzProvider
       config={{

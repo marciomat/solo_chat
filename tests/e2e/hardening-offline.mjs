@@ -22,6 +22,26 @@ async function sendMessage(page, text) {
   await page.getByText(text, { exact: true }).waitFor({ timeout: 30000 });
 }
 
+async function waitForServiceWorkerControl(page) {
+  await page.evaluate(async () => {
+    if (!("serviceWorker" in navigator)) return;
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 15000);
+        navigator.serviceWorker.addEventListener(
+          "controllerchange",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    }
+  });
+}
+
 async function joinBySeed(seed) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -40,6 +60,7 @@ const pageErrors = [];
 page.on("dialog", (dialog) => dialog.accept());
 page.on("pageerror", (err) => pageErrors.push(err.message));
 const stored = await createRoom(page);
+await waitForServiceWorkerControl(page);
 const cookies = await ctx.cookies();
 const sessionCookie = cookies.find((c) => c.name === "solo_session");
 assert(sessionCookie, "missing solo_session cookie");

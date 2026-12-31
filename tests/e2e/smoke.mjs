@@ -95,7 +95,9 @@ await page1.waitForFunction(() => !document.body.innerText.includes("smoke photo
 await page2.waitForFunction(() => !document.body.innerText.includes("smoke photo"), { timeout: 30000 });
 console.log("right-click delete propagated OK");
 
+const deleteAllReload = page1.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 30000 });
 await page1.getByRole("button", { name: "Delete all" }).click();
+await deleteAllReload;
 await page1.getByText("No messages yet. Send one to start the chat.").waitFor({ timeout: 30000 });
 await page2.getByText("No messages yet. Send one to start the chat.").waitFor({ timeout: 30000 });
 await page1.waitForFunction(() => {

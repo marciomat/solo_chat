@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const tests = ["smoke.mjs", "actions.mjs", "images.mjs", "hardening-offline.mjs"];
+const tests = ["smoke.mjs", "actions.mjs", "images.mjs", "hardening-offline.mjs", "legacy-cleanup.mjs"];
 const baseUrl = process.env.BASE_URL || process.argv[2] || "http://localhost:8789";
 
 for (const test of tests) {

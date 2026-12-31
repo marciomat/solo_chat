@@ -82,7 +82,9 @@ for (const page of [page1, page2]) {
     return img && img.complete && img.naturalWidth > 0;
   }, { timeout: 30000 });
 }
+const deleteAllReload = page1.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 30000 });
 await page1.getByRole("button", { name: "Delete all" }).click();
+await deleteAllReload;
 await page2.getByText("No messages yet. Send one to start the chat.").waitFor({ timeout: 30000 });
 await page1.getByText("No messages yet. Send one to start the chat.").waitFor({ timeout: 30000 });
 await page1.waitForFunction(() => {
