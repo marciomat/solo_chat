@@ -42,3 +42,6 @@ next-env.d.ts
 
 # wrangler local state
 .wrangler/
+
+# compiled unit-test helpers
+/tests/.tmp/
