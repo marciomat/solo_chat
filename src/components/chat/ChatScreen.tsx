@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAll, useDb, useJazzSession } from "jazz-tools/react";
-import { ImagePlus, X } from "lucide-react";
+import { ImagePlus, LogOut, X } from "lucide-react";
 import { toast } from "sonner";
 import { app } from "../../../jazz.generated";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,9 @@ import {
   type FlushOutboxResult,
 } from "@/lib/room/outbox";
 import {
+  clearAllIndexedDbDatabases,
   clearJazzLocalStorage,
+  clearLocalRoomData,
   getStoredRoom,
   isNewSeedPending,
   markNewSeed,
@@ -50,6 +52,7 @@ export function ChatScreen() {
   const [delivered, setDelivered] = useState<Record<string, boolean>>({});
   const [busyDelete, setBusyDelete] = useState(false);
   const [creatingNew, setCreatingNew] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [pendingDeletedIds, setPendingDeletedIds] = useState<Set<string>>(() => new Set());
   const [pendingDeleteAll, setPendingDeleteAll] = useState(false);
   const [locallyDeletedIds, setLocallyDeletedIds] = useState<Set<string>>(() => new Set());
@@ -542,12 +545,37 @@ export function ChatScreen() {
   };
 
   const handleSignOut = async () => {
+    if (signingOut) return;
+    const confirmed = window.confirm(
+      "Sign out on this device?\n\n" +
+        "This deletes all local chat data on this device: your saved seed, cached messages and images, pending actions, and local Jazz database. " +
+        "The room and its messages are NOT deleted — other devices with the seed or invite link still have access to them.\n\n" +
+        "Make sure you saved your 12-word seed or invite link first if you want to rejoin.",
+    );
+    if (!confirmed) return;
+    setError("");
+    setSigningOut(true);
     await logoutSession();
+    clearLocalRoomData();
+    try {
+      await db.deleteClientStorage();
+    } catch {
+      // Local storage may be unavailable; continue signing out.
+    }
     try {
       await session.signOut();
     } catch {
-      // Ignore offline sign-out failure.
+      // Ignore offline sign-out failure after local data is cleared.
     }
+    // The signed-out provider may recreate minimal Jazz metadata; remove it too.
+    clearLocalRoomData();
+    try {
+      await clearAllIndexedDbDatabases();
+    } catch {
+      // Best-effort removal of remaining local databases.
+    }
+    setStoredRoom(null);
+    setSigningOut(false);
   };
 
   if (!storedRoom) {
@@ -567,16 +595,17 @@ export function ChatScreen() {
 
   return (
     <div className="min-h-[100dvh] flex flex-col">
-      <header className="border-b bg-background/95 backdrop-blur sticky top-0 z-40">
-        <div className="flex items-center justify-between h-14 px-4 max-w-2xl mx-auto gap-2">
-          <span className="font-semibold">Solo Chat</span>
-          <div className="flex items-center gap-1">
-            <Button size="sm" variant="ghost" onClick={() => setShowSeed(true)}>
+      <header className="safe-top border-b bg-background/95 backdrop-blur sticky top-0 z-40">
+        <div className="flex items-center justify-between h-14 px-4 max-w-2xl mx-auto gap-0.5 sm:gap-2">
+          <span className="font-semibold hidden sm:inline">Solo Chat</span>
+          <div className="flex items-center gap-0.5 sm:gap-1">
+            <Button size="sm" variant="ghost" className="px-2" onClick={() => setShowSeed(true)}>
               Seed
             </Button>
             <Button
               size="sm"
               variant="ghost"
+              className="px-2"
               disabled={busyDelete || pendingDeleteAll || creatingNew}
               onClick={() => void handleDeleteAll()}
             >
@@ -585,10 +614,23 @@ export function ChatScreen() {
             <Button
               size="sm"
               variant="ghost"
-              disabled={busyDelete || pendingDeleteAll || creatingNew}
+              className="px-2"
+              disabled={busyDelete || pendingDeleteAll || creatingNew || signingOut}
               onClick={() => void handleNewChat()}
             >
               {creatingNew ? "Creating…" : "New chat"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Sign out"
+              title="Sign out"
+              className="px-2"
+              disabled={busyDelete || pendingDeleteAll || creatingNew || signingOut}
+              onClick={() => void handleSignOut()}
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden md:inline">Sign out</span>
             </Button>
             <ThemeToggle />
           </div>

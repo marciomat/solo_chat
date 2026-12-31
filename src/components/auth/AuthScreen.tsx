@@ -129,7 +129,7 @@ export function AuthScreen() {
 
   return (
     <div className="min-h-[100dvh] flex flex-col">
-      <header className="border-b bg-background/95 backdrop-blur sticky top-0 z-40">
+      <header className="safe-top border-b bg-background/95 backdrop-blur sticky top-0 z-40">
         <div className="flex items-center justify-between h-14 px-4 max-w-md mx-auto">
           <span className="font-semibold">Solo Chat</span>
           <ThemeToggle />

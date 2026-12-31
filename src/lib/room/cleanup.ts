@@ -14,7 +14,7 @@ const LEGACY_CACHE_NAMES = [
   "static-cache",
 ];
 
-function deleteDatabase(name: string): Promise<boolean> {
+export function deleteDatabase(name: string): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (ok: boolean) => {
