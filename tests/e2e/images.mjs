@@ -64,8 +64,19 @@ await page2.getByText("Image ready to send").waitFor({ timeout: 30000 });
 await page2.getByRole("button", { name: "Remove image" }).click();
 console.log("clipboard paste image ready OK");
 
-// Delete single image from p1.
-await page1.getByRole("button", { name: "Delete", exact: true }).first().click();
+// Delete single image from p1: direct Delete link opens a confirmation below it.
+const deleteLink = page1.getByRole("button", { name: "Delete", exact: true }).first();
+const deleteLinkBox = await deleteLink.boundingBox();
+await deleteLink.click();
+const deleteConfirm = page1.getByRole("dialog", { name: "Delete message confirmation" });
+await deleteConfirm.waitFor({ timeout: 10000 });
+const confirmText = await deleteConfirm.innerText();
+assert(confirmText.includes("all users"), "delete confirmation should explain deletion is for all users");
+const confirmBox = await deleteConfirm.boundingBox();
+assert(deleteLinkBox && confirmBox, "missing delete link or confirmation rect");
+const gapBelow = confirmBox.y - (deleteLinkBox.y + deleteLinkBox.height);
+assert(gapBelow >= -2 && gapBelow < 30, `delete confirmation should appear right below Delete link (gap=${gapBelow})`);
+await page1.getByRole("button", { name: "Delete for everyone" }).click();
 await page1.waitForTimeout(2000);
 assert((await page1.locator('img[alt="Shared image"]').count()) === 0, "p1 image still visible after delete");
 await page2.waitForTimeout(2000);

@@ -106,6 +106,7 @@ await page.waitForTimeout(1200);
 await ctx.setOffline(true);
 await page.getByText("delete offline", { exact: true }).click({ button: "right" });
 await page.getByRole("button", { name: "Delete message" }).click();
+await page.getByRole("button", { name: "Delete for everyone" }).click();
 await page.waitForFunction(() => !document.body.innerText.includes("delete offline"), { timeout: 15000 });
 assert(await page.getByText("keep me", { exact: true }).isVisible(), "keep me should remain visible");
 const outboxBefore = await page.evaluate(() => localStorage.getItem("solo-outbox-v1"));

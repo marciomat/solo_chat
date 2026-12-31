@@ -109,6 +109,7 @@ console.log("image long-press and PNG clipboard copy OK");
 await longPress(page.locator('img[alt="Shared image"]'));
 await page.getByText("Message actions").waitFor({ timeout: 10000 });
 await page.getByRole("button", { name: "Delete message" }).click();
+await page.getByRole("button", { name: "Delete for everyone" }).click();
 await page.waitForFunction(() => !document.querySelector('img[alt="Shared image"]'), { timeout: 20000 });
 console.log("delete image from long-press popover OK");
 
@@ -124,6 +125,7 @@ await textBubble.click({ button: "right" });
 await page.getByText("Message actions").waitFor({ timeout: 10000 });
 await assertPopoverAdjacentAndInViewport(textBubble);
 await page.getByRole("button", { name: "Delete message" }).click();
+await page.getByRole("button", { name: "Delete for everyone" }).click();
 await page.getByText("No messages yet. Send one to start the chat.").waitFor({ timeout: 20000 });
 console.log("right-click popover and delete OK");
 

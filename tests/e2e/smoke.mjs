@@ -91,6 +91,7 @@ console.log("full-size viewer OK");
 await page1.getByText("smoke photo", { exact: true }).click({ button: "right" });
 await page1.getByText("Message actions").waitFor({ timeout: 10000 });
 await page1.getByRole("button", { name: "Delete message" }).click();
+await page1.getByRole("button", { name: "Delete for everyone" }).click();
 await page1.waitForFunction(() => !document.body.innerText.includes("smoke photo"), { timeout: 20000 });
 await page2.waitForFunction(() => !document.body.innerText.includes("smoke photo"), { timeout: 30000 });
 console.log("right-click delete propagated OK");

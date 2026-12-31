@@ -67,7 +67,11 @@ export function ChatScreen() {
   const [actionMessageId, setActionMessageId] = useState<string | null>(null);
   const [actionAnchor, setActionAnchor] = useState<MessageAnchorRect | null>(null);
   const [menuPosition, setMenuPosition] = useState<{ left: number; top: number } | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleteAnchor, setDeleteAnchor] = useState<MessageAnchorRect | null>(null);
+  const [deleteMenuPosition, setDeleteMenuPosition] = useState<{ left: number; top: number } | null>(null);
   const actionMenuRef = useRef<HTMLDivElement | null>(null);
+  const deletePopoverRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const markingRef = useRef<Set<string>>(new Set());
 
@@ -115,6 +119,16 @@ export function ChatScreen() {
   const closeActionMenu = useCallback(() => {
     setActionMessageId(null);
     setActionAnchor(null);
+  }, []);
+
+  const openDeleteConfirm = useCallback((messageId: string, rect: MessageAnchorRect) => {
+    setDeleteConfirmId(messageId);
+    setDeleteAnchor(rect);
+  }, []);
+
+  const closeDeleteConfirm = useCallback(() => {
+    setDeleteConfirmId(null);
+    setDeleteAnchor(null);
   }, []);
 
   const handleImageFile = useCallback(async (file: File | Blob) => {
@@ -403,6 +417,7 @@ export function ChatScreen() {
     queueDeleteMessage(roomId, messageId);
     refreshOutboxState();
     if (actionMessageId === messageId) closeActionMenu();
+    if (deleteConfirmId === messageId) closeDeleteConfirm();
     setImageBlobs((prev) => {
       if (!(messageId in prev)) return prev;
       const next = { ...prev };
@@ -424,6 +439,9 @@ export function ChatScreen() {
 
   const actionMessage = actionMessageId
     ? messages.find((message) => message.id === actionMessageId) ?? null
+    : null;
+  const deleteConfirmMessage = deleteConfirmId
+    ? messages.find((message) => message.id === deleteConfirmId) ?? null
     : null;
   const actionText = actionMessage ? decrypted[actionMessage.id] : undefined;
   const actionHasText = Boolean(actionText && actionText !== "[Unable to decrypt]");
@@ -462,6 +480,39 @@ export function ChatScreen() {
 
     setMenuPosition({ left, top });
   }, [actionMessageId, actionAnchor, actionHasText, actionHasImage, actionImageReady]);
+
+  useLayoutEffect(() => {
+    if (!deleteConfirmId || !deleteAnchor || !deletePopoverRef.current) {
+      setDeleteMenuPosition(null);
+      return;
+    }
+    const menuRect = deletePopoverRef.current.getBoundingClientRect();
+    const margin = 8;
+    const gap = 6;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const anchorRect = deleteAnchor;
+
+    const spaceBelow = viewportHeight - anchorRect.bottom - gap;
+    const spaceAbove = anchorRect.top - gap;
+    let top: number;
+    if (spaceBelow >= menuRect.height + margin || spaceBelow >= spaceAbove) {
+      top = Math.min(anchorRect.bottom + gap, viewportHeight - menuRect.height - margin);
+    } else {
+      top = Math.max(margin, anchorRect.top - gap - menuRect.height);
+    }
+
+    let left: number;
+    if (anchorRect.left + anchorRect.width / 2 > viewportWidth / 2) {
+      left = anchorRect.right - menuRect.width;
+    } else {
+      left = anchorRect.left;
+    }
+    left = Math.max(margin, Math.min(left, viewportWidth - menuRect.width - margin));
+    top = Math.max(margin, Math.min(top, viewportHeight - menuRect.height - margin));
+
+    setDeleteMenuPosition({ left, top });
+  }, [deleteConfirmId, deleteAnchor]);
 
   const handleCopyText = async () => {
     if (!actionMessage || !actionText) return;
@@ -687,8 +738,20 @@ export function ChatScreen() {
                       <span>{read ? "Read" : delivered[message.id] ? "Synced" : "Sending…"}</span>
                     )}
                     <button
+                      type="button"
                       className="underline"
-                      onClick={() => void handleDeleteOne(message.id)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openDeleteConfirm(message.id, {
+                          left: rect.left,
+                          top: rect.top,
+                          right: rect.right,
+                          bottom: rect.bottom,
+                          width: rect.width,
+                          height: rect.height,
+                        });
+                      }}
                     >
                       Delete
                     </button>
@@ -832,7 +895,19 @@ export function ChatScreen() {
               <button
                 type="button"
                 className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-destructive hover:bg-muted"
-                onClick={() => void handleDeleteOne(actionMessage.id)}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const messageId = actionMessage.id;
+                  closeActionMenu();
+                  openDeleteConfirm(messageId, {
+                    left: rect.left,
+                    top: rect.top,
+                    right: rect.right,
+                    bottom: rect.bottom,
+                    width: rect.width,
+                    height: rect.height,
+                  });
+                }}
               >
                 Delete message
               </button>
@@ -843,6 +918,50 @@ export function ChatScreen() {
               >
                 Cancel
               </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {deleteConfirmMessage && (
+        <>
+          <div
+            className="fixed inset-0 z-[75] bg-black/10"
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) closeDeleteConfirm();
+            }}
+          />
+          <div
+            ref={deletePopoverRef}
+            role="dialog"
+            aria-label="Delete message confirmation"
+            className="fixed z-[80] w-64 rounded-xl border bg-background p-3 shadow-xl"
+            style={
+              deleteMenuPosition
+                ? { left: deleteMenuPosition.left, top: deleteMenuPosition.top }
+                : { left: -9999, top: -9999, visibility: "hidden" }
+            }
+          >
+            <p className="text-sm font-medium">Delete this message?</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              This will delete this message for all users in the chat. This cannot be undone.
+            </p>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={closeDeleteConfirm}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                onClick={() => {
+                  const messageId = deleteConfirmId;
+                  closeDeleteConfirm();
+                  if (messageId) void handleDeleteOne(messageId);
+                }}
+              >
+                Delete for everyone
+              </Button>
             </div>
           </div>
         </>
