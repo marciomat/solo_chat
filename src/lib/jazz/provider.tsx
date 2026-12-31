@@ -19,6 +19,9 @@ function LoadingScreen() {
 export function SoloJazzProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void cleanupLegacyClassicData();
+    if (typeof navigator !== "undefined" && navigator.storage?.persist) {
+      void navigator.storage.persist().catch(() => {});
+    }
   }, []);
 
   return (
