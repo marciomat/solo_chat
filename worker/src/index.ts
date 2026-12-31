@@ -117,6 +117,11 @@ function checkRateLimit(request: Request, bucket: keyof typeof RATE_LIMITS): boo
       for (const [entryKey, entry] of rateBuckets) {
         if (entry.resetAt <= now) rateBuckets.delete(entryKey);
       }
+      while (rateBuckets.size > 5000) {
+        const oldestKey = rateBuckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        rateBuckets.delete(oldestKey);
+      }
     }
     return true;
   }

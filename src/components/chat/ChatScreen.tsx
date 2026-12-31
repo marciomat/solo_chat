@@ -38,6 +38,16 @@ import {
   type StoredRoom,
 } from "@/lib/room/storage";
 
+function pruneRecord<T>(record: Record<string, T>, keep: Set<string>): Record<string, T> {
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [id, value] of Object.entries(record)) {
+    if (keep.has(id)) next[id] = value;
+    else changed = true;
+  }
+  return changed ? next : record;
+}
+
 export function ChatScreen() {
   const session = useJazzSession();
   const db = useDb();
@@ -264,6 +274,15 @@ export function ChatScreen() {
       window.removeEventListener("online", run);
     };
   }, [roomId, flushOutboxNow, refreshOutboxState]);
+
+  useEffect(() => {
+    const activeIds = new Set(allMessages.map((message) => message.id));
+    setDecrypted((prev) => pruneRecord(prev, activeIds));
+    setImageBlobs((prev) => pruneRecord(prev, activeIds));
+    for (const id of markingRef.current) {
+      if (!activeIds.has(id)) markingRef.current.delete(id);
+    }
+  }, [allMessages]);
 
   useEffect(() => {
     const rows = messagesResult.data;

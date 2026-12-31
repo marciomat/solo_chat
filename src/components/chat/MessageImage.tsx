@@ -112,7 +112,7 @@ export function MessageImage({ message, encryptionKey, roomId, onImageReady }: M
 
       {open && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-3"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 safe-modal"
           role="dialog"
           aria-modal="true"
           aria-label="Full-size image"
@@ -120,7 +120,7 @@ export function MessageImage({ message, encryptionKey, roomId, onImageReady }: M
         >
           <button
             type="button"
-            className="absolute right-4 top-4 rounded-full bg-black/60 p-2 text-white"
+            className="absolute safe-close rounded-full bg-black/60 p-2 text-white"
             onClick={() => setOpen(false)}
             aria-label="Close image"
           >

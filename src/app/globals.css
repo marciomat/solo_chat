@@ -133,6 +133,18 @@
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+.safe-modal {
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-right: max(1rem, env(safe-area-inset-right));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+}
+
+.safe-close {
+  top: max(1rem, env(safe-area-inset-top));
+  right: max(1rem, env(safe-area-inset-right));
+}
+
 /* Prevent iOS native image/text callouts; message actions use our long-press sheet. */
 .no-callout {
   -webkit-touch-callout: none;

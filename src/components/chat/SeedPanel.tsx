@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { buildInviteLink } from "@/lib/room/api";
 import { entropyFromSeed } from "@/lib/crypto/seed";
@@ -14,7 +14,14 @@ interface SeedPanelProps {
 
 export function SeedPanel({ room, isNew, onClose }: SeedPanelProps) {
   const [copied, setCopied] = useState<"seed" | "link" | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
   const words = useMemo(() => room.seed.split(" "), [room.seed]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
   const inviteLink = useMemo(() => {
     try {
       return buildInviteLink(room.roomId, entropyFromSeed(room.seed));
@@ -27,14 +34,18 @@ export function SeedPanel({ room, isNew, onClose }: SeedPanelProps) {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(kind);
-      setTimeout(() => setCopied(null), 1500);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(null);
+      }, 1500);
     } catch {
       // Clipboard may be unavailable; user can still read/select the text.
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center safe-modal">
       <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-lg border bg-background p-4 space-y-4 shadow-xl">
         <div className="space-y-1">
           <h2 className="text-lg font-semibold">
