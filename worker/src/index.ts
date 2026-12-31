@@ -6,7 +6,6 @@ import permissions from "../../jazz.permissions.json" with { type: "json" };
 interface Env extends JazzWorkerEnv {
   JAZZ_BLOBS: NonNullable<JazzWorkerEnv["JAZZ_BLOBS"]>;
   DB: D1Database;
-  ASSETS: Fetcher;
 }
 
 const SESSION_COOKIE = "solo_session";
@@ -188,11 +187,7 @@ const worker = jazzWorker(
       const url = new URL(request.url);
       const path = url.pathname;
 
-      if (!path.startsWith("/api/")) {
-        return env.ASSETS.fetch(request);
-      }
-
-      if (!sameOrigin(request)) {
+      if (path.startsWith("/api/") && !sameOrigin(request)) {
         return json({ error: "invalid_origin" }, { status: 403 });
       }
 
@@ -419,17 +414,4 @@ const worker = jazzWorker(
 );
 
 export const { JazzCore, JazzBackend } = worker;
-
-export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    // Canonical production origin; keep the old cutover hostname as a redirect.
-    if (url.hostname === "solo-push.mmdev.uk") {
-      const canonical = new URL(url.toString());
-      canonical.protocol = "https:";
-      canonical.hostname = "solo-chat.mmdev.uk";
-      return Promise.resolve(Response.redirect(canonical.toString(), 301));
-    }
-    return worker.fetch(request, env);
-  },
-};
+export default worker;
