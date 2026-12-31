@@ -30,31 +30,5 @@
       "database_id": "41c5f900-e2f2-4c65-9141-896619baa5bd",
       "migrations_dir": "migrations"
     }
-  ],
-  "env": {
-    "staging": {
-      "name": "solo-staging",
-      "routes": [],
-      "durable_objects": {
-        "bindings": [
-          { "name": "JAZZ", "class_name": "JazzCore" },
-          { "name": "JAZZ_BACKEND", "class_name": "JazzBackend" }
-        ]
-      },
-      "migrations": [
-        { "tag": "jazz-v1", "new_sqlite_classes": ["JazzCore", "JazzBackend"] }
-      ],
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "solo-staging-db",
-          "database_id": "67a1fa47-0bf2-436a-bed7-f091a6fb3b44",
-          "migrations_dir": "migrations"
-        }
-      ],
-      "r2_buckets": [
-        { "binding": "JAZZ_BLOBS", "bucket_name": "solo-media-staging" }
-      ]
-    }
-  }
+  ]
 }
