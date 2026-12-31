@@ -70,8 +70,8 @@ Deployment requirements:
 - **Join by invite URL:** parse `#v=1&r=<roomId>&k=<entropy>`, derive keys, call `POST /api/rooms/:roomId/join`, persist roomId/seed locally, scrub the fragment from the address bar.
 - **Join by seed:** normalize/validate 12 words, derive `seedLookup` + `roomAuthToken`, call `POST /api/rooms/join` with `seedLookup`; Worker resolves `roomId`, verifies auth, sets an HttpOnly session cookie, returns `roomId`; persist locally.
 - Creating/joining a room requires network access (D1 lookup + cookie session). Once joined, sending messages, read receipts, and image upload/decryption are local-first and sync automatically when online.
-- **New chat while in a room:** warn that the current room will be replaced locally and that the old room is only recoverable with its saved seed/invite URL. Clear old local room data/caches, then create the new room. The old server room is not automatically deleted; use delete-all before leaving if the user wants its content removed.
-- **Offline delete queue:** single-message delete and delete-all requests use a small durable IndexedDB outbox with retry/backoff and idempotency. Local UI hides deleted items immediately; on reconnect the Worker processes the request. Create/join are not queued offline.
+- **New chat while in a room (implemented):** confirm that the current room will be replaced locally and that the old room is only recoverable with its saved seed/invite URL. Create the new room, clear the old local Jazz store, persist the new room/seed, mark the new seed pending, and reload. The old server room is not automatically deleted; use delete-all before leaving if the user wants its content removed. New chat is blocked while deletions are queued for the current room.
+- **Offline delete queue (implemented):** single-message delete and delete-all requests use a small durable `localStorage` outbox (`solo-outbox-v1`) with idempotent request IDs and automatic retry on `online` events / a 5-second interval. Local UI hides deleted items immediately and persists hidden state across reloads. Delete-one completes when the server returns success/404 and the row disappears from sync; delete-all hides all messages, disables sending until it completes, then resets local Jazz storage and reloads. Create/join are not queued offline.
 
 ### Key derivation (client-side only)
 
@@ -92,6 +92,7 @@ From the BIP-39 12-word mnemonic:
 - `roomId` is a server-created UUID stored in D1 alongside `seedLookup` (unique) and `authHash`. If Jazz 2 supports client-supplied row IDs, deterministic roomId from the seed can be evaluated in Phase 0, but it is not required.
 - D1 stores only:
   - `rooms(room_id PK, seed_lookup UNIQUE, auth_hash, created_at)`
+  - `sessions(session_hash PK, room_id, created_at, expires_at)` with indexes on `room_id` and `expires_at` (migration `0002_sessions.sql`)
   - No aliases, no push subscriptions, no per-message rows.
 - D1 auth mappings must be read from primary (do not enable read replication for these lookups) or use D1 Sessions API; create/join must be idempotent and handle concurrent duplicate create via the unique constraint and auth-hash check.
 - Worker logs must never contain seeds, entropy, `k`, auth tokens, or plaintext. Do not log Authorization headers.
@@ -99,13 +100,14 @@ From the BIP-39 12-word mnemonic:
 ### Auth and room account (implemented and verified in Phase 0)
 
 - **No device accounts and no `roomMembers` table.** A room is one Jazz backend-auth user whose `userId` is the `roomId`; every device with the seed authenticates as that same room account.
-- Client calls Worker create/join with `roomAuthToken` in `Authorization: Bearer ...` (create/join only) or `POST /api/rooms/:roomId/join` with `{ authToken }` (invite URL). Worker verifies the token hash in D1, calls `jazz.createAccountFor(roomId)`, and sets an HttpOnly `SameSite=Strict` cookie `solo_room=<roomId>.<authToken>`.
-- `authenticate(request)` verifies the cookie (or Bearer for tests) against D1 and returns `{ userId: roomId, expiresAt }`. The client refreshes Jazz after create/join so `/jazz` sync uses that session cookie.
-- Permissions use `roomId = session.identity.subject` (the backend `userId` is the identity subject), so only devices holding the room's seed-derived session can read/write that room's rows.
+- Client calls Worker create/join with the seed-derived `roomAuthToken` in the JSON body (`POST /api/rooms`, `/api/rooms/join`, or `/api/rooms/:roomId/join` with `{ authToken }` for invite URLs). Worker verifies the token hash in D1, calls `jazz.createAccountFor(roomId)`, then creates a random 256-bit opaque session ID stored as `SHA-256(sessionId)` in `sessions` with a 180-day expiry and sets an HttpOnly `SameSite=Strict` cookie `solo_session=<sessionId>`. The seed-derived token is never placed in a cookie.
+- `authenticate(request)` verifies the session cookie (or `Authorization: Bearer <sessionId>` for non-browser/test clients) against `sessions` and returns `{ userId: roomId, expiresAt }`. Expired sessions are rejected and deleted. The client refreshes Jazz after create/join so `/jazz` sync uses that session cookie.
+- `POST /api/session/logout` deletes the current session hash and clears both `solo_session` and the legacy `solo_room` cookie. Legacy `solo_room` cookies are no longer accepted; existing clients re-authenticate automatically from their stored seed.
+- Permissions use `roomId = session.identity.subject` (the backend `userId` is the identity subject), so only devices holding a valid session for that room can read/write that room's rows.
 - `rooms` is read-only to clients; only the Worker's trusted backend can create it or update `deleteEpoch`.
 - `messages` and `readReceipts` are insert-only for clients, and their insert policy requires `exists rooms(roomId = this.roomId, deleteEpoch = this.epoch)` — the server rejects stale or future epochs.
 - Clients cannot delete rows directly; deletion goes through Worker endpoints so the Worker can call `eraseRows()` and remove R2 objects.
-- Rate-limit join/create/delete/image endpoints lightly and validate UUIDs, body sizes, and auth headers. Restrict CORS to the same origin.
+- API hardening implemented: same-origin `Origin` check on `/api/*` (missing `Origin` allowed for non-browser clients), JSON body limit 16 KiB, image limit 2 MiB with pre-read `Content-Length` check, UUID/token validation, and lightweight per-isolate in-memory rate limits for join/create (60/min), image upload (120/min), and delete (120/min). Per-isolate limits are a first-line throttle, not a global quota.
 - Phase 0 negative tests to keep in CI: no cookie/bad cookie cannot sync or call API; wrong epoch inserts are denied; clients cannot update `rooms` or delete rows; non-room token cannot access another room's rows; image fetch without auth is 401.
 
 ---
@@ -324,7 +326,9 @@ Read receipts and delivery state in the chat UI stay.
 - Encrypted image flow works end-to-end: file picker + clipboard paste, client-side JPEG compression/resize, AES-GCM image encryption with image-key AAD, R2 upload/fetch, thumbnail render, full-size viewer, single delete, delete-all R2 purge, and send after delete-all. Delete-all clears the local Jazz store and reloads onto a fresh store.
 - Local-first WASM + broker worker load and offline reload/send work. A postbuild script copies hashed Jazz WASM/worker assets to the unhashed names the broker worker requests.
 - Permission negative tests pass: stale epoch and wrong epoch inserts are denied by the server (`authorization_denied`).
-- Remaining Phase 0 items before calling it complete: DO storage measurement/compaction check, real iOS device/PWA test (including HEIC/photo-library picker behavior), old Classic cache cleanup/cutover test, and a committed smoke/CI test.
+- Auth hardening implemented and verified: random opaque `solo_session` cookie (no roomId/token embedded), cross-origin API requests rejected with 403, logout revokes the session server-side (old cookie gets 401), 16 KiB JSON limit, 2 MiB image limit, and in-memory rate limits.
+- Offline delete-one, offline delete-all, durable outbox across reload, reconnect flush, second-device propagation, and "New chat" room replacement with fresh seed verified end-to-end in headless Chromium.
+- Remaining Phase 0 items before calling it complete: DO storage measurement/compaction check, real iOS device/PWA test (including HEIC/photo-library picker behavior), old Classic cache cleanup/cutover test, and committing the smoke/CI test suite.
 
 Original Phase 0 checklist:
 

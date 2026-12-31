@@ -15,7 +15,24 @@ import { decryptText, encryptImage, encryptText, toArrayBuffer } from "@/lib/cry
 import { deriveEncryptionKey, deriveImageKey, entropyFromSeed } from "@/lib/crypto/seed";
 import { processImageFile } from "@/lib/images/process";
 import { getOrCreateDeviceId } from "@/lib/utils/device-id";
-import { getStoredRoom, isNewSeedPending, type StoredRoom } from "@/lib/room/storage";
+import { generateSeed } from "@/lib/seed/generate";
+import { createRoomFromSeed, logoutSession } from "@/lib/room/api";
+import {
+  flushOutbox,
+  getPendingDeletedMessageIds,
+  hasPendingDeleteAll,
+  hasPendingOutboxForRoom,
+  queueDeleteAll,
+  queueDeleteMessage,
+  type FlushOutboxResult,
+} from "@/lib/room/outbox";
+import {
+  getStoredRoom,
+  isNewSeedPending,
+  markNewSeed,
+  setStoredRoom as saveStoredRoom,
+  type StoredRoom,
+} from "@/lib/room/storage";
 
 export function ChatScreen() {
   const session = useJazzSession();
@@ -31,6 +48,10 @@ export function ChatScreen() {
   const [decrypted, setDecrypted] = useState<Record<string, string>>({});
   const [delivered, setDelivered] = useState<Record<string, boolean>>({});
   const [busyDelete, setBusyDelete] = useState(false);
+  const [creatingNew, setCreatingNew] = useState(false);
+  const [pendingDeletedIds, setPendingDeletedIds] = useState<Set<string>>(() => new Set());
+  const [pendingDeleteAll, setPendingDeleteAll] = useState(false);
+  const [locallyDeletedIds, setLocallyDeletedIds] = useState<Set<string>>(() => new Set());
   const [pendingImage, setPendingImage] = useState<{
     blob: Blob;
     width: number;
@@ -139,12 +160,87 @@ export function ChatScreen() {
   const receiptsResult = useAll(roomId ? app.readReceipts.where({ roomId }) : undefined);
 
   const currentEpoch = roomsResult.data?.[0]?.deleteEpoch ?? 0;
-  const messages = useMemo(() => {
+  const allMessages = useMemo(() => {
     return (messagesResult.data ?? [])
       .filter((message) => message.epoch === currentEpoch)
       .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
   }, [messagesResult.data, currentEpoch]);
+  const messages = useMemo(() => {
+    if (pendingDeleteAll) return [];
+    return allMessages.filter(
+      (message) => !pendingDeletedIds.has(message.id) && !locallyDeletedIds.has(message.id),
+    );
+  }, [allMessages, pendingDeleteAll, pendingDeletedIds, locallyDeletedIds]);
   const receipts = receiptsResult.data ?? [];
+
+  const refreshOutboxState = useCallback(() => {
+    if (!roomId) {
+      setPendingDeletedIds(new Set());
+      setPendingDeleteAll(false);
+      return;
+    }
+    setPendingDeletedIds(getPendingDeletedMessageIds(roomId));
+    setPendingDeleteAll(hasPendingDeleteAll(roomId));
+  }, [roomId]);
+
+  const resetAfterDeleteAll = useCallback(async () => {
+    try {
+      await db.deleteClientStorage();
+    } catch {
+      // Sync will still remove erased rows if local storage reset is unavailable.
+    }
+    window.location.reload();
+  }, [db]);
+
+  const flushOutboxNow = useCallback(async (): Promise<FlushOutboxResult> => {
+    const result = await flushOutbox();
+    refreshOutboxState();
+    if (result.deleteAllCompleted.includes(roomId)) {
+      await resetAfterDeleteAll();
+    }
+    return result;
+  }, [refreshOutboxState, resetAfterDeleteAll, roomId]);
+
+  useEffect(() => {
+    refreshOutboxState();
+  }, [refreshOutboxState]);
+
+  useEffect(() => {
+    if (!roomId) return;
+    let cancelled = false;
+    const run = async () => {
+      if (cancelled || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+      await flushOutboxNow();
+      if (!cancelled) refreshOutboxState();
+    };
+    void run();
+    const interval = window.setInterval(() => {
+      void run();
+    }, 5000);
+    window.addEventListener("online", run);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener("online", run);
+    };
+  }, [roomId, flushOutboxNow, refreshOutboxState]);
+
+  useEffect(() => {
+    const rows = messagesResult.data;
+    if (!rows || locallyDeletedIds.size === 0) return;
+    const existing = new Set(rows.map((message) => message.id));
+    setLocallyDeletedIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of prev) {
+        if (!existing.has(id)) {
+          next.delete(id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [messagesResult.data, locallyDeletedIds]);
 
   useEffect(() => {
     if (!keyBytes) return;
@@ -208,7 +304,8 @@ export function ChatScreen() {
       !deviceId ||
       !roomId ||
       processingImage ||
-      busyDelete
+      busyDelete ||
+      pendingDeleteAll
     ) {
       return;
     }
@@ -290,21 +387,31 @@ export function ChatScreen() {
 
   const handleDeleteOne = async (messageId: string) => {
     setError("");
-    try {
-      const response = await fetch(`/api/rooms/${roomId}/messages/${messageId}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      if (!response.ok) throw new Error("Could not delete message");
-      if (actionMessageId === messageId) closeActionMenu();
-      setImageBlobs((prev) => {
-        if (!(messageId in prev)) return prev;
-        const next = { ...prev };
-        delete next[messageId];
-        return next;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete message");
+    setLocallyDeletedIds((prev) => {
+      if (prev.has(messageId)) return prev;
+      const next = new Set(prev);
+      next.add(messageId);
+      return next;
+    });
+    queueDeleteMessage(roomId, messageId);
+    refreshOutboxState();
+    if (actionMessageId === messageId) closeActionMenu();
+    setImageBlobs((prev) => {
+      if (!(messageId in prev)) return prev;
+      const next = { ...prev };
+      delete next[messageId];
+      return next;
+    });
+
+    const result = await flushOutboxNow();
+    if (result.blockedByAuth) {
+      setError("Your session expired. Sign out and re-enter your seed to finish deleting messages.");
+    } else if (
+      typeof navigator !== "undefined" &&
+      !navigator.onLine &&
+      !result.deleteAllCompleted.includes(roomId)
+    ) {
+      toast.info("Message will be deleted when you're back online");
     }
   };
 
@@ -386,27 +493,51 @@ export function ChatScreen() {
     setError("");
     setBusyDelete(true);
     closeActionMenu();
+    queueDeleteAll(roomId);
+    refreshOutboxState();
+    const result = await flushOutboxNow();
+    if (result.deleteAllCompleted.includes(roomId)) return;
+    setBusyDelete(false);
+    if (result.blockedByAuth) {
+      setError("Your session expired. Sign out and re-enter your seed to finish deleting messages.");
+    } else if (typeof navigator !== "undefined" && !navigator.onLine) {
+      toast.info("Chat will be cleared when you're back online");
+    } else {
+      setError("Could not clear the chat yet. It will retry automatically.");
+    }
+  };
+
+  const handleNewChat = async () => {
+    if (busyDelete || creatingNew || pendingDeleteAll) return;
+    if (hasPendingOutboxForRoom(roomId)) {
+      setError("Wait for pending deletions to finish before starting a new chat.");
+      return;
+    }
+    const confirmed = window.confirm(
+      "Start a new chat? This device will forget the current room and its local messages. Save the current 12-word seed or invite link first if you want to return to it.",
+    );
+    if (!confirmed) return;
+    setError("");
+    setCreatingNew(true);
     try {
-      const response = await fetch(`/api/rooms/${roomId}/messages`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      if (!response.ok) throw new Error("Could not delete messages");
+      const seed = generateSeed();
+      const { roomId: newRoomId } = await createRoomFromSeed(seed);
       try {
         await db.deleteClientStorage();
       } catch {
-        // Sync will still remove erased rows if local storage reset is unavailable.
+        // The new room uses a fresh local account namespace; continue switching even if reset fails.
       }
-      // Reload onto a fresh local store so queries/subscriptions are not tied to the cleared one.
+      saveStoredRoom({ roomId: newRoomId, seed });
+      markNewSeed();
       window.location.reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete messages");
-    } finally {
-      setBusyDelete(false);
+      setError(err instanceof Error ? err.message : "Could not create new chat");
+      setCreatingNew(false);
     }
   };
 
   const handleSignOut = async () => {
+    await logoutSession();
     try {
       await session.signOut();
     } catch {
@@ -438,8 +569,21 @@ export function ChatScreen() {
             <Button size="sm" variant="ghost" onClick={() => setShowSeed(true)}>
               Seed
             </Button>
-            <Button size="sm" variant="ghost" disabled={busyDelete} onClick={() => void handleDeleteAll()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busyDelete || pendingDeleteAll || creatingNew}
+              onClick={() => void handleDeleteAll()}
+            >
               Delete all
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busyDelete || pendingDeleteAll || creatingNew}
+              onClick={() => void handleNewChat()}
+            >
+              {creatingNew ? "Creating…" : "New chat"}
             </Button>
             <ThemeToggle />
           </div>
@@ -449,7 +593,12 @@ export function ChatScreen() {
       <main className="flex-1 overflow-y-auto p-4">
         <div className="max-w-2xl mx-auto space-y-3">
           {messagesResult.isLoading && <p className="text-sm text-muted-foreground">Loading messages…</p>}
-          {messages.length === 0 && !messagesResult.isLoading && (
+          {pendingDeleteAll && !messagesResult.isLoading && (
+            <p className="text-sm text-muted-foreground text-center py-10">
+              Chat will be cleared when you&apos;re back online.
+            </p>
+          )}
+          {messages.length === 0 && !messagesResult.isLoading && !pendingDeleteAll && (
             <p className="text-sm text-muted-foreground text-center py-10">
               No messages yet. Send one to start the chat.
             </p>
@@ -547,7 +696,7 @@ export function ChatScreen() {
               type="button"
               size="icon"
               variant="ghost"
-              disabled={processingImage || busyDelete}
+              disabled={processingImage || busyDelete || pendingDeleteAll || creatingNew}
               onClick={() => fileInputRef.current?.click()}
               aria-label="Add image"
             >
@@ -562,14 +711,22 @@ export function ChatScreen() {
                   void handleSend();
                 }
               }}
-              placeholder={busyDelete ? "Clearing chat…" : processingImage ? "Processing image…" : "Message"}
+              placeholder={
+                pendingDeleteAll
+                  ? "Clearing when online…"
+                  : busyDelete
+                    ? "Clearing chat…"
+                    : processingImage
+                      ? "Processing image…"
+                      : "Message"
+              }
               rows={1}
-              disabled={busyDelete}
+              disabled={busyDelete || pendingDeleteAll}
               className="min-h-10 max-h-32 resize-none"
             />
             <Button
               onClick={() => void handleSend()}
-              disabled={(!text.trim() && !pendingImage) || processingImage || busyDelete}
+              disabled={(!text.trim() && !pendingImage) || processingImage || busyDelete || pendingDeleteAll || creatingNew}
             >
               Send
             </Button>

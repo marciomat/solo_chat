@@ -77,3 +77,14 @@ export function scrubInviteHash(): void {
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }
 }
+
+export async function logoutSession(): Promise<void> {
+  try {
+    await fetch("/api/session/logout", {
+      method: "POST",
+      credentials: "include",
+    });
+  } catch {
+    // Sign-out should still clear the client session if the server is unreachable.
+  }
+}
