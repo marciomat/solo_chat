@@ -1,5 +1,4 @@
 import { base64UrlToBytes, bytesToBase64Url, deriveSeedKeys, keysFromEntropy } from "@/lib/crypto/seed";
-import { normalizeSeed, validateSeedWithMessage } from "@/lib/seed/validate";
 
 export interface RoomResponse {
   roomId: string;
@@ -45,12 +44,6 @@ export interface InviteLinkData {
   entropy: Uint8Array;
 }
 
-export interface SeedLinkData {
-  seed: string;
-}
-
-export type RoomLinkData = InviteLinkData | SeedLinkData;
-
 export function parseInviteLink(input: string): InviteLinkData | null {
   try {
     const url = new URL(input.trim(), typeof window !== "undefined" ? window.location.origin : "https://solo.local");
@@ -73,38 +66,9 @@ export function buildInviteLink(roomId: string, entropy: Uint8Array): string {
   return `${origin}/chat#v=1&r=${roomId}&k=${bytesToBase64Url(entropy)}`;
 }
 
-export function parseSeedLink(input: string): SeedLinkData | null {
-  try {
-    const url = new URL(input.trim(), typeof window !== "undefined" ? window.location.origin : "https://solo.local");
-    const hash = url.hash.startsWith("#") ? url.hash.slice(1) : url.hash;
-    const params = new URLSearchParams(hash);
-    if (params.get("v") !== "2") return null;
-    const encoded = params.get("s");
-    if (!encoded) return null;
-    const bytes = base64UrlToBytes(encoded);
-    if (!bytes) return null;
-    const seed = normalizeSeed(new TextDecoder().decode(bytes));
-    if (!validateSeedWithMessage(seed).isValid) return null;
-    return { seed };
-  } catch {
-    return null;
-  }
-}
-
-export function parseRoomLink(input: string): RoomLinkData | null {
-  return parseSeedLink(input) ?? parseInviteLink(input);
-}
-
-export function buildSeedUrl(baseUrl: string, seed: string): string {
-  const fallback = typeof window !== "undefined" ? window.location.href : "https://solo.local/chat";
-  const url = new URL(baseUrl.trim() || fallback, fallback);
-  url.hash = `v=2&s=${bytesToBase64Url(new TextEncoder().encode(normalizeSeed(seed)))}`;
-  return url.toString();
-}
-
-export function parseInviteFromLocation(): RoomLinkData | null {
+export function parseInviteFromLocation(): InviteLinkData | null {
   if (typeof window === "undefined" || !window.location.hash) return null;
-  return parseRoomLink(window.location.href);
+  return parseInviteLink(window.location.href);
 }
 
 export function scrubInviteHash(): void {
