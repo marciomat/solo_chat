@@ -1,12 +1,16 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "solo",
+  // Replaces the legacy solo-push Worker on the existing production custom domain.
+  "name": "solo-push",
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-04-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "./out"
   },
+  "routes": [
+    { "pattern": "solo-push.mmdev.uk", "custom_domain": true }
+  ],
   "durable_objects": {
     "bindings": [
       { "name": "JAZZ", "class_name": "JazzCore" },
@@ -23,13 +27,14 @@
     {
       "binding": "DB",
       "database_name": "solo-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "41c5f900-e2f2-4c65-9141-896619baa5bd",
       "migrations_dir": "migrations"
     }
   ],
   "env": {
     "staging": {
       "name": "solo-staging",
+      "routes": [],
       "durable_objects": {
         "bindings": [
           { "name": "JAZZ", "class_name": "JazzCore" },
