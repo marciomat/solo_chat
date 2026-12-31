@@ -1,0 +1,649 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAll, useDb, useJazzSession } from "jazz-tools/react";
+import { ImagePlus, X } from "lucide-react";
+import { toast } from "sonner";
+import { app } from "../../../jazz.generated";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { SeedPanel } from "@/components/chat/SeedPanel";
+import { MessageImage } from "@/components/chat/MessageImage";
+import { LongPressWrapper, type MessageAnchorRect } from "@/components/chat/LongPressWrapper";
+import { decryptText, encryptImage, encryptText, toArrayBuffer } from "@/lib/crypto/message";
+import { deriveEncryptionKey, deriveImageKey, entropyFromSeed } from "@/lib/crypto/seed";
+import { processImageFile } from "@/lib/images/process";
+import { getOrCreateDeviceId } from "@/lib/utils/device-id";
+import { getStoredRoom, isNewSeedPending, type StoredRoom } from "@/lib/room/storage";
+
+export function ChatScreen() {
+  const session = useJazzSession();
+  const db = useDb();
+  const roomId = session.user?.identity.subject ?? "";
+  const [storedRoom, setStoredRoom] = useState<StoredRoom | null>(null);
+  const [deviceId, setDeviceId] = useState("");
+  const [keyBytes, setKeyBytes] = useState<Uint8Array | null>(null);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [showSeed, setShowSeed] = useState(false);
+  const [newSeed, setNewSeed] = useState(false);
+  const [decrypted, setDecrypted] = useState<Record<string, string>>({});
+  const [delivered, setDelivered] = useState<Record<string, boolean>>({});
+  const [busyDelete, setBusyDelete] = useState(false);
+  const [pendingImage, setPendingImage] = useState<{
+    blob: Blob;
+    width: number;
+    height: number;
+    previewUrl: string;
+  } | null>(null);
+  const [processingImage, setProcessingImage] = useState(false);
+  const [imageBlobs, setImageBlobs] = useState<Record<string, Blob>>({});
+  const [actionMessageId, setActionMessageId] = useState<string | null>(null);
+  const [actionAnchor, setActionAnchor] = useState<MessageAnchorRect | null>(null);
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number } | null>(null);
+  const actionMenuRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const markingRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setStoredRoom(getStoredRoom());
+    setDeviceId(getOrCreateDeviceId());
+    setNewSeed(isNewSeedPending());
+    setShowSeed(isNewSeedPending());
+  }, []);
+
+  useEffect(() => {
+    if (!storedRoom || !roomId) return;
+    try {
+      setKeyBytes(deriveEncryptionKey(entropyFromSeed(storedRoom.seed), roomId));
+    } catch {
+      setKeyBytes(null);
+    }
+  }, [storedRoom, roomId]);
+
+  const imageKeyBytes = useMemo(() => {
+    if (!keyBytes) return null;
+    try {
+      return deriveImageKey(keyBytes);
+    } catch {
+      return null;
+    }
+  }, [keyBytes]);
+
+  useEffect(() => {
+    const previewUrl = pendingImage?.previewUrl;
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [pendingImage?.previewUrl]);
+
+  const handleImageReady = useCallback((messageId: string, pngBlob: Blob) => {
+    setImageBlobs((prev) => (prev[messageId] === pngBlob ? prev : { ...prev, [messageId]: pngBlob }));
+  }, []);
+
+  const openActionMenu = useCallback((messageId: string, rect: MessageAnchorRect) => {
+    setActionMessageId(messageId);
+    setActionAnchor(rect);
+  }, []);
+
+  const closeActionMenu = useCallback(() => {
+    setActionMessageId(null);
+    setActionAnchor(null);
+  }, []);
+
+  const handleImageFile = useCallback(async (file: File | Blob) => {
+    if (!file.type.startsWith("image/")) {
+      setError("Only images can be sent");
+      return;
+    }
+    setError("");
+    setProcessingImage(true);
+    try {
+      const processed = await processImageFile(file);
+      const previewUrl = URL.createObjectURL(processed.blob);
+      setPendingImage({
+        blob: processed.blob,
+        width: processed.width,
+        height: processed.height,
+        previewUrl,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not process image");
+    } finally {
+      setProcessingImage(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            event.preventDefault();
+            void handleImageFile(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [handleImageFile]);
+
+  const messagesResult = useAll(roomId ? app.messages.where({ roomId }) : undefined);
+  const roomsResult = useAll(roomId ? app.rooms.where({ roomId }) : undefined);
+  const receiptsResult = useAll(roomId ? app.readReceipts.where({ roomId }) : undefined);
+
+  const currentEpoch = roomsResult.data?.[0]?.deleteEpoch ?? 0;
+  const messages = useMemo(() => {
+    return (messagesResult.data ?? [])
+      .filter((message) => message.epoch === currentEpoch)
+      .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+  }, [messagesResult.data, currentEpoch]);
+  const receipts = receiptsResult.data ?? [];
+
+  useEffect(() => {
+    if (!keyBytes) return;
+    let cancelled = false;
+    const run = async () => {
+      for (const message of messages) {
+        if (decrypted[message.id] !== undefined) continue;
+        try {
+          const plaintext = await decryptText(keyBytes, message.ciphertext, message.nonce, {
+            roomId: message.roomId,
+            messageId: message.id,
+            epoch: message.epoch,
+            senderDeviceId: message.senderDeviceId,
+            timestamp: message.timestamp,
+          });
+          if (!cancelled) {
+            setDecrypted((prev) => ({ ...prev, [message.id]: plaintext.text }));
+          }
+        } catch {
+          if (!cancelled) {
+            setDecrypted((prev) => ({ ...prev, [message.id]: "[Unable to decrypt]" }));
+          }
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [messages, keyBytes, decrypted]);
+
+  useEffect(() => {
+    if (!deviceId || !keyBytes) return;
+    const unread = messages.filter((message) => {
+      if (message.senderDeviceId === deviceId) return false;
+      const already = receipts.some(
+        (receipt) => receipt.messageId === message.id && receipt.deviceId === deviceId,
+      );
+      return !already && !markingRef.current.has(message.id);
+    });
+    if (unread.length === 0) return;
+    for (const message of unread) {
+      markingRef.current.add(message.id);
+      db.insert(app.readReceipts, {
+        roomId,
+        epoch: message.epoch,
+        messageId: message.id,
+        deviceId,
+        readAt: new Date(),
+      });
+    }
+  }, [messages, receipts, deviceId, keyBytes, roomId, db]);
+
+  const handleSend = async () => {
+    const value = text.trim();
+    const image = pendingImage;
+    if (
+      (!value && !image) ||
+      !keyBytes ||
+      !imageKeyBytes ||
+      !deviceId ||
+      !roomId ||
+      processingImage ||
+      busyDelete
+    ) {
+      return;
+    }
+    setError("");
+    const messageId = crypto.randomUUID();
+    const timestamp = new Date();
+    let uploadedImage = false;
+    try {
+      let imageNonce: Uint8Array | undefined;
+      if (image) {
+        const imageBytes = new Uint8Array(await image.blob.arrayBuffer());
+        const encryptedImage = await encryptImage(imageKeyBytes, imageBytes, {
+          roomId,
+          messageId,
+          epoch: currentEpoch,
+          senderDeviceId: deviceId,
+          timestamp,
+        });
+        const response = await fetch(
+          `/api/rooms/${roomId}/messages/${messageId}/image?epoch=${currentEpoch}`,
+          {
+            method: "PUT",
+            credentials: "include",
+            headers: { "content-type": "application/octet-stream" },
+            body: toArrayBuffer(encryptedImage.ciphertext),
+          },
+        );
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as { error?: string };
+          if (data.error === "stale_epoch") {
+            throw new Error("The chat was cleared. Your draft was not sent.");
+          }
+          throw new Error(data.error ?? "Could not upload image");
+        }
+        uploadedImage = true;
+        imageNonce = encryptedImage.nonce;
+      }
+
+      const { ciphertext, nonce } = await encryptText(
+        keyBytes,
+        { v: 1, text: value },
+        { roomId, messageId, epoch: currentEpoch, senderDeviceId: deviceId, timestamp },
+      );
+      const write = db.upsert(app.messages, messageId, {
+        roomId,
+        epoch: currentEpoch,
+        ciphertext,
+        nonce,
+        senderDeviceId: deviceId,
+        timestamp,
+        ...(image && imageNonce
+          ? { imageNonce, imageWidth: image.width, imageHeight: image.height }
+          : {}),
+      });
+      setText("");
+      setPendingImage(null);
+      void write
+        .wait({ tier: "global" })
+        .then(() => setDelivered((prev) => ({ ...prev, [messageId]: true })))
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : "Message failed to sync");
+          if (uploadedImage) {
+            void fetch(`/api/rooms/${roomId}/messages/${messageId}/image`, {
+              method: "DELETE",
+              credentials: "include",
+            }).catch(() => {});
+          }
+        });
+    } catch (err) {
+      if (uploadedImage) {
+        void fetch(`/api/rooms/${roomId}/messages/${messageId}/image`, {
+          method: "DELETE",
+          credentials: "include",
+        }).catch(() => {});
+      }
+      setError(err instanceof Error ? err.message : "Could not send message");
+    }
+  };
+
+  const handleDeleteOne = async (messageId: string) => {
+    setError("");
+    try {
+      const response = await fetch(`/api/rooms/${roomId}/messages/${messageId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Could not delete message");
+      if (actionMessageId === messageId) closeActionMenu();
+      setImageBlobs((prev) => {
+        if (!(messageId in prev)) return prev;
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete message");
+    }
+  };
+
+  const actionMessage = actionMessageId
+    ? messages.find((message) => message.id === actionMessageId) ?? null
+    : null;
+  const actionText = actionMessage ? decrypted[actionMessage.id] : undefined;
+  const actionHasText = Boolean(actionText && actionText !== "[Unable to decrypt]");
+  const actionHasImage = Boolean(actionMessage?.imageNonce);
+  const actionImageReady = Boolean(actionMessage && imageBlobs[actionMessage.id]);
+
+  useLayoutEffect(() => {
+    if (!actionMessageId || !actionAnchor || !actionMenuRef.current) {
+      setMenuPosition(null);
+      return;
+    }
+    const menuRect = actionMenuRef.current.getBoundingClientRect();
+    const margin = 8;
+    const gap = 8;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const anchorRect = actionAnchor;
+
+    const spaceBelow = viewportHeight - anchorRect.bottom - gap;
+    const spaceAbove = anchorRect.top - gap;
+    let top: number;
+    if (spaceBelow >= menuRect.height + margin || spaceBelow >= spaceAbove) {
+      top = Math.min(anchorRect.bottom + gap, viewportHeight - menuRect.height - margin);
+    } else {
+      top = Math.max(margin, anchorRect.top - gap - menuRect.height);
+    }
+
+    let left: number;
+    if (anchorRect.left + anchorRect.width / 2 > viewportWidth / 2) {
+      left = anchorRect.right - menuRect.width;
+    } else {
+      left = anchorRect.left;
+    }
+    left = Math.max(margin, Math.min(left, viewportWidth - menuRect.width - margin));
+    top = Math.max(margin, Math.min(top, viewportHeight - menuRect.height - margin));
+
+    setMenuPosition({ left, top });
+  }, [actionMessageId, actionAnchor, actionHasText, actionHasImage, actionImageReady]);
+
+  const handleCopyText = async () => {
+    if (!actionMessage || !actionText) return;
+    try {
+      await navigator.clipboard.writeText(actionText);
+      toast.success("Text copied");
+      closeActionMenu();
+    } catch {
+      toast.error("Could not copy text");
+    }
+  };
+
+  const handleCopyImage = async () => {
+    if (!actionMessage) return;
+    const blob = imageBlobs[actionMessage.id];
+    if (!blob) {
+      toast.error("Image is still loading");
+      return;
+    }
+    try {
+      if (!navigator.clipboard || typeof ClipboardItem === "undefined") {
+        throw new Error("Image clipboard is not supported in this browser");
+      }
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      toast.success("Image copied");
+      closeActionMenu();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not copy image");
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    if (!window.confirm("Delete all messages and images from this chat? The room and seed stay usable.")) {
+      return;
+    }
+    setError("");
+    setBusyDelete(true);
+    closeActionMenu();
+    try {
+      const response = await fetch(`/api/rooms/${roomId}/messages`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Could not delete messages");
+      try {
+        await db.deleteClientStorage();
+      } catch {
+        // Sync will still remove erased rows if local storage reset is unavailable.
+      }
+      // Reload onto a fresh local store so queries/subscriptions are not tied to the cleared one.
+      window.location.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete messages");
+    } finally {
+      setBusyDelete(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await session.signOut();
+    } catch {
+      // Ignore offline sign-out failure.
+    }
+  };
+
+  if (!storedRoom) {
+    return (
+      <div className="min-h-[100dvh] flex items-center justify-center p-4">
+        <div className="text-center space-y-3 max-w-sm">
+          <h2 className="text-lg font-semibold">Room data missing</h2>
+          <p className="text-sm text-muted-foreground">
+            This browser is signed in but has no local seed stored. Sign out and enter your seed to
+            restore the chat.
+          </p>
+          <Button onClick={() => void handleSignOut()}>Sign out</Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-[100dvh] flex flex-col">
+      <header className="border-b bg-background/95 backdrop-blur sticky top-0 z-40">
+        <div className="flex items-center justify-between h-14 px-4 max-w-2xl mx-auto gap-2">
+          <span className="font-semibold">Solo Chat</span>
+          <div className="flex items-center gap-1">
+            <Button size="sm" variant="ghost" onClick={() => setShowSeed(true)}>
+              Seed
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busyDelete} onClick={() => void handleDeleteAll()}>
+              Delete all
+            </Button>
+            <ThemeToggle />
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 overflow-y-auto p-4">
+        <div className="max-w-2xl mx-auto space-y-3">
+          {messagesResult.isLoading && <p className="text-sm text-muted-foreground">Loading messages…</p>}
+          {messages.length === 0 && !messagesResult.isLoading && (
+            <p className="text-sm text-muted-foreground text-center py-10">
+              No messages yet. Send one to start the chat.
+            </p>
+          )}
+          {messages.map((message) => {
+            const mine = message.senderDeviceId === deviceId;
+            const read = receipts.some(
+              (receipt) =>
+                receipt.messageId === message.id && receipt.deviceId !== message.senderDeviceId,
+            );
+            const plain = decrypted[message.id];
+            const hasImage = Boolean(message.imageNonce);
+            const showText = !hasImage || (plain !== undefined && plain !== "");
+            return (
+              <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                <LongPressWrapper
+                  className="max-w-[85%] space-y-1"
+                  onLongPress={(rect) => openActionMenu(message.id, rect)}
+                >
+                  {hasImage && keyBytes && (
+                    <MessageImage
+                      message={message}
+                      encryptionKey={keyBytes}
+                      roomId={roomId}
+                      onImageReady={handleImageReady}
+                    />
+                  )}
+                  {showText && (
+                    <div
+                      className={`rounded-2xl px-3 py-2 whitespace-pre-wrap break-words ${
+                        mine ? "bg-primary text-primary-foreground" : "bg-muted"
+                      }`}
+                    >
+                      {plain ?? "…"}
+                    </div>
+                  )}
+                  <div className={`flex items-center gap-2 text-[11px] text-muted-foreground ${mine ? "justify-end" : ""}`}>
+                    {mine && (
+                      <span>{read ? "Read" : delivered[message.id] ? "Synced" : "Sending…"}</span>
+                    )}
+                    <button
+                      className="underline"
+                      onClick={() => void handleDeleteOne(message.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </LongPressWrapper>
+              </div>
+            );
+          })}
+        </div>
+      </main>
+
+      <footer className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="max-w-2xl mx-auto space-y-2">
+          {error && <p className="text-sm text-destructive break-words">{error}</p>}
+          {pendingImage && (
+            <div className="flex items-center gap-3 rounded-lg border bg-muted/40 p-2">
+              <img
+                src={pendingImage.previewUrl}
+                alt="Image preview"
+                className="h-16 w-16 rounded object-cover"
+              />
+              <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+                <div className="font-medium text-foreground">Image ready to send</div>
+                <div>
+                  {pendingImage.width}×{pendingImage.height}
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                onClick={() => setPendingImage(null)}
+                aria-label="Remove image"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
+          <div className="flex items-end gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void handleImageFile(file);
+              }}
+            />
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              disabled={processingImage || busyDelete}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Add image"
+            >
+              <ImagePlus className="h-5 w-5" />
+            </Button>
+            <Textarea
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={busyDelete ? "Clearing chat…" : processingImage ? "Processing image…" : "Message"}
+              rows={1}
+              disabled={busyDelete}
+              className="min-h-10 max-h-32 resize-none"
+            />
+            <Button
+              onClick={() => void handleSend()}
+              disabled={(!text.trim() && !pendingImage) || processingImage || busyDelete}
+            >
+              Send
+            </Button>
+          </div>
+        </div>
+      </footer>
+
+      {actionMessage && (
+        <>
+          <div
+            className="fixed inset-0 z-[60] bg-black/10"
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) closeActionMenu();
+            }}
+          />
+          <div
+            ref={actionMenuRef}
+            className="fixed z-[70] w-48 rounded-xl border bg-background p-1 shadow-xl"
+            style={
+              menuPosition
+                ? { left: menuPosition.left, top: menuPosition.top }
+                : { left: -9999, top: -9999, visibility: "hidden" }
+            }
+          >
+            <div className="px-2 py-1.5 text-[11px] text-muted-foreground">Message actions</div>
+            <div className="space-y-0.5">
+              {actionHasText && (
+                <button
+                  type="button"
+                  className="w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted"
+                  onClick={() => void handleCopyText()}
+                >
+                  Copy text
+                </button>
+              )}
+              {actionMessage.imageNonce && (
+                <button
+                  type="button"
+                  className="w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
+                  disabled={!imageBlobs[actionMessage.id]}
+                  onClick={() => void handleCopyImage()}
+                >
+                  {imageBlobs[actionMessage.id] ? "Copy image" : "Preparing image…"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-destructive hover:bg-muted"
+                onClick={() => void handleDeleteOne(actionMessage.id)}
+              >
+                Delete message
+              </button>
+              <button
+                type="button"
+                className="w-full rounded-lg px-2.5 py-2 text-center text-sm font-medium hover:bg-muted"
+                onClick={closeActionMenu}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {showSeed && (
+        <SeedPanel
+          room={storedRoom}
+          isNew={newSeed}
+          onClose={() => {
+            setShowSeed(false);
+            setNewSeed(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}

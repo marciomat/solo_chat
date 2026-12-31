@@ -1,0 +1,37 @@
+{
+  "$schema": "https://jazz.tools/schemas/jazz.permissions.v1.json",
+  "$generated": {
+    "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
+    "sha256": "f96c06d9cf73a3a8dc9c8ab597dd7a9019f5a1b5be01ba8fb797735fe471b195"
+  },
+  "tables": {
+    "messages": {
+      "read": "roomId = session.identity.subject",
+      "insert": {
+        "allOf": [
+          "roomId = session.identity.subject",
+          "exists rooms(roomId = this.roomId, deleteEpoch = this.epoch)"
+        ]
+      },
+      "update": "false",
+      "delete": "false"
+    },
+    "readReceipts": {
+      "read": "roomId = session.identity.subject",
+      "insert": {
+        "allOf": [
+          "roomId = session.identity.subject",
+          "exists rooms(roomId = this.roomId, deleteEpoch = this.epoch)"
+        ]
+      },
+      "update": "false",
+      "delete": "false"
+    },
+    "rooms": {
+      "read": "roomId = session.identity.subject",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    }
+  }
+}

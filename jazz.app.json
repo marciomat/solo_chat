@@ -1,0 +1,40 @@
+{
+  "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
+  "$generated": {
+    "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
+    "sha256": "d6772c15e021f344dd5aea47040e0096871d353757771ae1f1100a2d3cc2b8f0"
+  },
+  "tables": {
+    "messages": {
+      "columns": {
+        "roomId": "string",
+        "epoch": "int",
+        "ciphertext": "bytes",
+        "nonce": "bytes",
+        "senderDeviceId": "string",
+        "timestamp": "timestamp",
+        "imageKey": "string?",
+        "imageNonce": "bytes?",
+        "imageWidth": "int?",
+        "imageHeight": "int?"
+      },
+      "indexes": ["roomId", ["roomId", "epoch", "timestamp"]],
+      "history": "latest"
+    },
+    "readReceipts": {
+      "columns": {
+        "roomId": "string",
+        "epoch": "int",
+        "messageId": "uuid",
+        "deviceId": "string",
+        "readAt": "timestamp"
+      },
+      "indexes": ["roomId", "messageId"],
+      "history": "latest"
+    },
+    "rooms": {
+      "columns": { "roomId": "string", "createdAt": "timestamp", "deleteEpoch": "int" },
+      "history": "latest"
+    }
+  }
+}

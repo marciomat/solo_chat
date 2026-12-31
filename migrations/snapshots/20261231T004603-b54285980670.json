@@ -1,0 +1,157 @@
+{
+  "messages": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "roomId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Integer"
+        },
+        "name": "epoch",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Bytea"
+        },
+        "name": "ciphertext",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Bytea"
+        },
+        "name": "nonce",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "senderDeviceId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "timestamp",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "imageKey",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Bytea"
+        },
+        "name": "imageNonce",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Integer"
+        },
+        "name": "imageWidth",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Integer"
+        },
+        "name": "imageHeight",
+        "nullable": true
+      }
+    ],
+    "composite_indexes": [
+      [
+        "roomId",
+        "epoch",
+        "timestamp"
+      ]
+    ],
+    "history": "latest",
+    "indexed_columns": [
+      "roomId"
+    ]
+  },
+  "readReceipts": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "roomId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Integer"
+        },
+        "name": "epoch",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "messageId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "deviceId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "readAt",
+        "nullable": false
+      }
+    ],
+    "history": "latest",
+    "indexed_columns": [
+      "roomId",
+      "messageId"
+    ]
+  },
+  "rooms": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "roomId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "createdAt",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Integer"
+        },
+        "name": "deleteEpoch",
+        "nullable": false
+      }
+    ],
+    "history": "latest"
+  }
+}

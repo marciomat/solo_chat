@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "solo",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./out"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "JAZZ", "class_name": "JazzCore" },
+      { "name": "JAZZ_BACKEND", "class_name": "JazzBackend" }
+    ]
+  },
+  "migrations": [
+    { "tag": "jazz-v1", "new_sqlite_classes": ["JazzCore", "JazzBackend"] }
+  ],
+  "r2_buckets": [
+    { "binding": "JAZZ_BLOBS", "bucket_name": "solo-media" }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "solo-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

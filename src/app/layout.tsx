@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/sonner";
-import { JazzProvider } from "@/lib/jazz/provider";
+import { SoloJazzProvider } from "@/lib/jazz/provider";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import "./globals.css";
 
@@ -62,9 +62,9 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <JazzProvider>
+          <SoloJazzProvider>
             {children}
-          </JazzProvider>
+          </SoloJazzProvider>
           <Toaster position="top-center" />
           <ServiceWorkerRegistration />
         </ThemeProvider>
