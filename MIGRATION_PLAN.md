@@ -328,6 +328,7 @@ Read receipts and delivery state in the chat UI stay.
 - Permission negative tests pass: stale epoch and wrong epoch inserts are denied by the server (`authorization_denied`).
 - Auth hardening implemented and verified: random opaque `solo_session` cookie (no roomId/token embedded), cross-origin API requests rejected with 403, logout revokes the session server-side (old cookie gets 401), 16 KiB JSON limit, 2 MiB image limit, and in-memory rate limits.
 - Offline delete-one, offline delete-all, durable outbox across reload, reconnect flush, second-device propagation, and "New chat" room replacement with fresh seed verified end-to-end in headless Chromium.
+- Staging deployed to Cloudflare (`solo-staging`, `https://solo-staging.marcio-mat.workers.dev`) with real D1 (`solo-staging-db`), R2 (`solo-media-staging`), and Durable Objects. Remote migrations applied. Worker bundle is 61.5 MiB uncompressed, under Cloudflare's current 64 MiB limit on all plans. Staging smoke test passes: health, cross-origin rejection, room creation with opaque session cookie, seed join, two-way sync, encrypted image upload/decrypt, full-size viewer, right-click delete, delete-all epoch + post-delete send, invite link auto-join, logout revocation; R2 is empty after delete-all.
 - Remaining Phase 0 items before calling it complete: DO storage measurement/compaction check, real iOS device/PWA test (including HEIC/photo-library picker behavior), old Classic cache cleanup/cutover test, and committing the smoke/CI test suite.
 
 Original Phase 0 checklist:
