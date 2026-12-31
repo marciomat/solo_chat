@@ -8,6 +8,7 @@ import {
   hasPendingDeleteAll,
   hasPendingOutboxForRoom,
   queueDeleteAll,
+  queueDeleteImage,
   queueDeleteMessage,
   removeOutboxOp,
 } from "../.tmp/outbox.mjs";
@@ -52,6 +53,50 @@ test("outbox queues deletes idempotently and delete-all supersedes per-message d
   clearRoomOutbox(roomA);
   assert.equal(getOutbox().length, 1);
   assert.equal(getOutbox()[0].roomId, roomB);
+});
+
+test("outbox queues image cleanup, supersedes it with message delete-all, and flushes the image URL", async () => {
+  installLocalStorage();
+  const roomId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const originalFetch = globalThis.fetch;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    Object.defineProperty(globalThis, "navigator", {
+      value: { onLine: true },
+      configurable: true,
+      writable: true,
+    });
+
+    queueDeleteImage(roomId, "img1");
+    queueDeleteImage(roomId, "img1");
+    assert.equal(getOutbox().length, 1);
+    assert.equal(getOutbox()[0].type, "delete-image");
+    assert.equal(hasPendingOutboxForRoom(roomId), false, "image cleanup must not block starting a new chat");
+
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(url);
+      return new Response("{}", { status: 200 });
+    };
+    const result = await flushOutbox();
+    assert.equal(result.changed, true);
+    assert.deepEqual(urls, [`/api/rooms/${roomId}/messages/img1/image`]);
+    assert.equal(getOutbox().length, 0);
+
+    queueDeleteImage(roomId, "img2");
+    queueDeleteMessage(roomId, "img2");
+    assert.equal(getOutbox().length, 1);
+    assert.equal(getOutbox()[0].type, "delete-message");
+
+    queueDeleteImage(roomId, "img3");
+    queueDeleteAll(roomId);
+    assert.equal(getOutbox().length, 1);
+    assert.equal(getOutbox()[0].type, "delete-all");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+  }
 });
 
 test("outbox flush removes successful and 404 ops, keeps auth/network failures", async () => {

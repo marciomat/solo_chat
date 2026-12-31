@@ -11,6 +11,9 @@
   "routes": [
     { "pattern": "solo-chat.mmdev.uk", "custom_domain": true }
   ],
+  "triggers": {
+    "crons": ["23 3 * * *"]
+  },
   "durable_objects": {
     "bindings": [
       { "name": "JAZZ", "class_name": "JazzCore" },

@@ -23,6 +23,7 @@ import {
   hasPendingDeleteAll,
   hasPendingOutboxForRoom,
   queueDeleteAll,
+  queueDeleteImage,
   queueDeleteMessage,
   type FlushOutboxResult,
 } from "@/lib/room/outbox";
@@ -222,6 +223,24 @@ export function ChatScreen() {
     return result;
   }, [refreshOutboxState, resetAfterDeleteAll, roomId]);
 
+  const rollbackImageUpload = useCallback(
+    async (messageId: string) => {
+      try {
+        const response = await fetch(`/api/rooms/${roomId}/messages/${messageId}/image`, {
+          method: "DELETE",
+          credentials: "include",
+          keepalive: true,
+        });
+        if (response.ok || response.status === 404 || response.status === 403) return;
+      } catch {
+        // Network failure: persist the cleanup so the outbox retries it when online.
+      }
+      queueDeleteImage(roomId, messageId);
+      refreshOutboxState();
+    },
+    [refreshOutboxState, roomId],
+  );
+
   useEffect(() => {
     refreshOutboxState();
   }, [refreshOutboxState]);
@@ -333,7 +352,7 @@ export function ChatScreen() {
     setError("");
     const messageId = crypto.randomUUID();
     const timestamp = new Date();
-    let uploadedImage = false;
+    let imageUploadAttempted = false;
     try {
       let imageNonce: Uint8Array | undefined;
       if (image) {
@@ -345,6 +364,7 @@ export function ChatScreen() {
           senderDeviceId: deviceId,
           timestamp,
         });
+        imageUploadAttempted = true;
         const response = await fetch(
           `/api/rooms/${roomId}/messages/${messageId}/image?epoch=${currentEpoch}`,
           {
@@ -361,7 +381,6 @@ export function ChatScreen() {
           }
           throw new Error(data.error ?? "Could not upload image");
         }
-        uploadedImage = true;
         imageNonce = encryptedImage.nonce;
       }
 
@@ -388,20 +407,10 @@ export function ChatScreen() {
         .then(() => setDelivered((prev) => ({ ...prev, [messageId]: true })))
         .catch((err) => {
           setError(err instanceof Error ? err.message : "Message failed to sync");
-          if (uploadedImage) {
-            void fetch(`/api/rooms/${roomId}/messages/${messageId}/image`, {
-              method: "DELETE",
-              credentials: "include",
-            }).catch(() => {});
-          }
+          if (imageUploadAttempted) void rollbackImageUpload(messageId);
         });
     } catch (err) {
-      if (uploadedImage) {
-        void fetch(`/api/rooms/${roomId}/messages/${messageId}/image`, {
-          method: "DELETE",
-          credentials: "include",
-        }).catch(() => {});
-      }
+      if (imageUploadAttempted) void rollbackImageUpload(messageId);
       setError(err instanceof Error ? err.message : "Could not send message");
     }
   };

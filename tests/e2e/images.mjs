@@ -115,6 +115,78 @@ await page1.waitForFunction(() => {
 }, { timeout: 30000 });
 console.log("image send after delete-all OK");
 
+// Failed image upload cleanup: response lost after server stored object, then offline -> durable outbox retry.
+const imageRoutePattern = "**/api/rooms/*/messages/*/image*";
+let uploadedUrl1 = null;
+let failPut1 = true;
+const handler1 = async (route) => {
+  const request = route.request();
+  if (request.method() === "PUT" && failPut1) {
+    failPut1 = false;
+    uploadedUrl1 = new URL(request.url());
+    await route.fetch();
+    await ctx1.setOffline(true);
+    await route.abort("failed");
+    return;
+  }
+  await route.continue();
+};
+await page1.route(imageRoutePattern, handler1);
+await page1.locator("input[type=file]").setInputFiles({ name: "orphan1.png", mimeType: "image/png", buffer: imageBuffer });
+await page1.getByText("Image ready to send").waitFor({ timeout: 30000 });
+await page1.getByRole("button", { name: "Send" }).click();
+await page1.waitForFunction(() => {
+  const raw = localStorage.getItem("solo-outbox-v1");
+  return raw && raw.includes("delete-image");
+}, { timeout: 15000 });
+assert(uploadedUrl1, "missing uploaded image URL");
+const imageGetUrl1 = uploadedUrl1.origin + uploadedUrl1.pathname;
+await page1.unroute(imageRoutePattern, handler1);
+await ctx1.setOffline(false);
+await page1.waitForFunction(() => {
+  const raw = localStorage.getItem("solo-outbox-v1");
+  return !raw || raw === "[]";
+}, { timeout: 30000 });
+await page1.waitForFunction(async (url) => {
+  const res = await fetch(url, { credentials: "include" });
+  return res.status === 404;
+}, imageGetUrl1, { timeout: 15000 });
+await page1.getByRole("button", { name: "Remove image" }).click();
+console.log("failed image upload rollback queued and retried OK");
+
+// Failed image upload cleanup: server stored object but client lost the response, immediate rollback DELETE succeeds.
+let uploadedUrl2 = null;
+const onRequest2 = (request) => {
+  if (request.method() === "PUT" && request.url().includes("/image")) {
+    uploadedUrl2 = new URL(request.url());
+  }
+};
+page1.on("request", onRequest2);
+await page1.evaluate(() => {
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const response = await originalFetch(input, init);
+    if ((init?.method || "GET").toUpperCase() === "PUT" && String(input).includes("/image")) {
+      window.fetch = originalFetch;
+      throw new TypeError("network connection lost");
+    }
+    return response;
+  };
+});
+await page1.locator("input[type=file]").setInputFiles({ name: "orphan2.png", mimeType: "image/png", buffer: imageBuffer });
+await page1.getByText("Image ready to send").waitFor({ timeout: 30000 });
+await page1.getByRole("button", { name: "Send" }).click();
+for (let i = 0; i < 100 && !uploadedUrl2; i++) await page1.waitForTimeout(50);
+assert(uploadedUrl2, "missing uploaded image URL for immediate rollback");
+const imageGetUrl2 = uploadedUrl2.origin + uploadedUrl2.pathname;
+await page1.waitForFunction(async (url) => {
+  const res = await fetch(url, { credentials: "include" });
+  return res.status === 404;
+}, imageGetUrl2, { timeout: 15000 });
+page1.off("request", onRequest2);
+await page1.getByRole("button", { name: "Remove image" }).click();
+console.log("failed image upload immediate rollback OK");
+
 await ctx1.close();
 await ctx2.close();
 await browser.close();

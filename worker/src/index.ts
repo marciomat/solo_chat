@@ -14,6 +14,7 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 180;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const RATE_WINDOW_MS = 60_000;
+const ORPHAN_IMAGE_GRACE_MS = 24 * 60 * 60 * 1000;
 const RATE_LIMITS = {
   join: 60,
   image: 120,
@@ -167,21 +168,25 @@ async function verifySession(
   return { roomId: row.room_id, sessionHash: hash, expiresAt: row.expires_at };
 }
 
+function makeJazz(env: Env) {
+  return createJazz({
+    app,
+    permissions,
+    store: durableObjects({ binding: env.JAZZ, lifecycle: "hibernate" }),
+    authenticate: async (request) => {
+      const verified = await verifySession(env, request);
+      if (!verified) return null;
+      return {
+        userId: verified.roomId,
+        expiresAt: verified.expiresAt,
+      };
+    },
+  });
+}
+
 const worker = jazzWorker(
   (env: Env) => {
-    const jazz = createJazz({
-      app,
-      permissions,
-      store: durableObjects({ binding: env.JAZZ, lifecycle: "hibernate" }),
-      authenticate: async (request) => {
-        const verified = await verifySession(env, request);
-        if (!verified) return null;
-        return {
-          userId: verified.roomId,
-          expiresAt: verified.expiresAt,
-        };
-      },
-    });
+    const jazz = makeJazz(env);
 
     const fetchHandler = async (request: Request): Promise<Response> => {
       const url = new URL(request.url);
@@ -413,5 +418,42 @@ const worker = jazzWorker(
   { blobs: (env: Env) => r2(env.JAZZ_BLOBS) },
 );
 
+async function cleanupOrphanedImages(env: Env): Promise<void> {
+  const jazz = makeJazz(env);
+  const client = await jazz.createClient();
+  try {
+    const messages = await client.db.all(app.messages);
+    const referenced = new Set(
+      messages.map((message) => `media/rooms/${message.roomId}/${message.id}`),
+    );
+    const cutoff = Date.now() - ORPHAN_IMAGE_GRACE_MS;
+    const orphanKeys: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const listed = await env.JAZZ_BLOBS.list({ prefix: "media/rooms/", cursor });
+      for (const object of listed.objects) {
+        if (object.uploaded.getTime() <= cutoff && !referenced.has(object.key)) {
+          orphanKeys.push(object.key);
+        }
+      }
+      cursor = listed.truncated ? listed.cursor : undefined;
+    } while (cursor);
+    for (let i = 0; i < orphanKeys.length; i += 1000) {
+      await env.JAZZ_BLOBS.delete(orphanKeys.slice(i, i + 1000));
+    }
+  } finally {
+    await client.close();
+  }
+}
+
 export const { JazzCore, JazzBackend } = worker;
-export default worker;
+export default {
+  fetch: worker.fetch,
+  scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(
+      cleanupOrphanedImages(env).catch((error) => {
+        console.error("orphan image cleanup failed", error);
+      }),
+    );
+  },
+};

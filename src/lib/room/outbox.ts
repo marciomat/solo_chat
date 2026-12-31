@@ -8,6 +8,13 @@ export type OutboxOp =
     }
   | {
       id: string;
+      type: "delete-image";
+      roomId: string;
+      messageId: string;
+      queuedAt: number;
+    }
+  | {
+      id: string;
       type: "delete-all";
       roomId: string;
       queuedAt: number;
@@ -38,7 +45,7 @@ function readOutbox(): OutboxOp[] {
           typeof candidate.queuedAt === "number"
         );
       }
-      if (candidate.type === "delete-message") {
+      if (candidate.type === "delete-message" || candidate.type === "delete-image") {
         return (
           typeof candidate.id === "string" &&
           typeof candidate.roomId === "string" &&
@@ -75,26 +82,35 @@ export function hasPendingDeleteAll(roomId: string): boolean {
 }
 
 export function hasPendingOutboxForRoom(roomId: string): boolean {
-  return readOutbox().some((op) => op.roomId === roomId);
+  return readOutbox().some((op) => op.roomId === roomId && op.type !== "delete-image");
 }
 
 export function queueDeleteMessage(roomId: string, messageId: string): void {
+  let ops = readOutbox();
+  if (ops.some((op) => op.type === "delete-all" && op.roomId === roomId)) return;
+  // Deleting the message also deletes its image server-side, so drop a redundant image cleanup.
+  const imageId = `delete-image:${roomId}:${messageId}`;
+  ops = ops.filter((op) => op.id !== imageId);
+  const id = `delete-message:${roomId}:${messageId}`;
+  if (!ops.some((op) => op.id === id)) {
+    ops.push({ id, type: "delete-message", roomId, messageId, queuedAt: Date.now() });
+  }
+  writeOutbox(ops);
+}
+
+export function queueDeleteImage(roomId: string, messageId: string): void {
   const ops = readOutbox();
   if (ops.some((op) => op.type === "delete-all" && op.roomId === roomId)) return;
-  const id = `delete-message:${roomId}:${messageId}`;
+  const id = `delete-image:${roomId}:${messageId}`;
   if (ops.some((op) => op.id === id)) return;
-  ops.push({ id, type: "delete-message", roomId, messageId, queuedAt: Date.now() });
+  ops.push({ id, type: "delete-image", roomId, messageId, queuedAt: Date.now() });
   writeOutbox(ops);
 }
 
 export function queueDeleteAll(roomId: string): void {
-  const ops = readOutbox().filter(
-    (op) => !(op.type === "delete-message" && op.roomId === roomId),
-  );
+  const ops = readOutbox().filter((op) => op.roomId !== roomId);
   const id = `delete-all:${roomId}`;
-  if (!ops.some((op) => op.id === id)) {
-    ops.push({ id, type: "delete-all", roomId, queuedAt: Date.now() });
-  }
+  ops.push({ id, type: "delete-all", roomId, queuedAt: Date.now() });
   writeOutbox(ops);
 }
 
@@ -123,7 +139,9 @@ async function runFlush(): Promise<FlushOutboxResult> {
       const url =
         op.type === "delete-all"
           ? `/api/rooms/${op.roomId}/messages`
-          : `/api/rooms/${op.roomId}/messages/${op.messageId}`;
+          : op.type === "delete-image"
+            ? `/api/rooms/${op.roomId}/messages/${op.messageId}/image`
+            : `/api/rooms/${op.roomId}/messages/${op.messageId}`;
       const response = await fetch(url, { method: "DELETE", credentials: "include" });
       if (response.ok || response.status === 404) {
         removeOutboxOp(op.id);
