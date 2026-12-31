@@ -1,14 +1,17 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Replaces the legacy solo-push Worker on the existing production custom domain.
+  // Production Worker (legacy name kept to preserve existing Durable Object namespaces/domain wiring).
   "name": "solo-push",
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-04-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
-    "directory": "./out"
+    "directory": "./out",
+    "run_worker_first": true,
+    "binding": "ASSETS"
   },
   "routes": [
+    { "pattern": "solo-chat.mmdev.uk", "custom_domain": true },
     { "pattern": "solo-push.mmdev.uk", "custom_domain": true }
   ],
   "durable_objects": {

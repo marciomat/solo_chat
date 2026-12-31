@@ -27,6 +27,7 @@ import {
   type FlushOutboxResult,
 } from "@/lib/room/outbox";
 import {
+  clearJazzLocalStorage,
   getStoredRoom,
   isNewSeedPending,
   markNewSeed,
@@ -194,10 +195,13 @@ export function ChatScreen() {
 
   const flushOutboxNow = useCallback(async (): Promise<FlushOutboxResult> => {
     const result = await flushOutbox();
-    refreshOutboxState();
     if (result.deleteAllCompleted.includes(roomId)) {
+      // Keep the UI in the pending/disabled state until the reload completes so a send
+      // cannot race with the local store reset.
       await resetAfterDeleteAll();
+      return result;
     }
+    refreshOutboxState();
     return result;
   }, [refreshOutboxState, resetAfterDeleteAll, roomId]);
 
@@ -527,6 +531,7 @@ export function ChatScreen() {
       } catch {
         // The new room uses a fresh local account namespace; continue switching even if reset fails.
       }
+      clearJazzLocalStorage();
       saveStoredRoom({ roomId: newRoomId, seed });
       markNewSeed();
       window.location.reload();
@@ -726,7 +731,17 @@ export function ChatScreen() {
             />
             <Button
               onClick={() => void handleSend()}
-              disabled={(!text.trim() && !pendingImage) || processingImage || busyDelete || pendingDeleteAll || creatingNew}
+              disabled={
+                (!text.trim() && !pendingImage) ||
+                processingImage ||
+                busyDelete ||
+                pendingDeleteAll ||
+                creatingNew ||
+                !keyBytes ||
+                !imageKeyBytes ||
+                !deviceId ||
+                !roomId
+              }
             >
               Send
             </Button>

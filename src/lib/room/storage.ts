@@ -38,3 +38,13 @@ export function isNewSeedPending(): boolean {
 export function clearNewSeed(): void {
   localStorage.removeItem(NEW_SEED_KEY);
 }
+
+export function clearJazzLocalStorage(): void {
+  if (typeof window === "undefined") return;
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith("jazz-")) keys.push(key);
+  }
+  for (const key of keys) localStorage.removeItem(key);
+}
