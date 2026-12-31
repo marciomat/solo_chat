@@ -16,7 +16,7 @@ import {
   joinRoomByInvite,
   joinRoomBySeed,
   parseInviteFromLocation,
-  parseInviteLink,
+  parseRoomLink,
   scrubInviteHash,
 } from "@/lib/room/api";
 import { getStoredRoom, markNewSeed, setStoredRoom } from "@/lib/room/storage";
@@ -35,17 +35,22 @@ export function AuthScreen() {
     autoRan.current = true;
 
     const autoJoin = async () => {
-      const invite = parseInviteFromLocation();
-      if (invite) {
+      const link = parseInviteFromLocation();
+      if (link) {
         setBusy(true);
         try {
-          const { roomId } = await joinRoomByInvite(invite.roomId, invite.entropy);
-          const seed = entropyToMnemonic(invite.entropy, wordlist);
-          setStoredRoom({ roomId, seed });
+          if ("seed" in link) {
+            const { roomId } = await joinRoomBySeed(link.seed);
+            setStoredRoom({ roomId, seed: link.seed });
+          } else {
+            const { roomId } = await joinRoomByInvite(link.roomId, link.entropy);
+            const seed = entropyToMnemonic(link.entropy, wordlist);
+            setStoredRoom({ roomId, seed });
+          }
           scrubInviteHash();
           await refresh();
         } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not join invite link");
+          setError(err instanceof Error ? err.message : "Could not join link");
         } finally {
           setBusy(false);
         }
@@ -109,16 +114,21 @@ export function AuthScreen() {
 
   const handleJoinLink = async () => {
     setError("");
-    const invite = parseInviteLink(linkInput);
-    if (!invite) {
-      setError("Invalid invite link");
+    const link = parseRoomLink(linkInput);
+    if (!link) {
+      setError("Invalid invite or seed URL");
       return;
     }
     setBusy(true);
     try {
-      const { roomId } = await joinRoomByInvite(invite.roomId, invite.entropy);
-      const seed = entropyToMnemonic(invite.entropy, wordlist);
-      setStoredRoom({ roomId, seed });
+      if ("seed" in link) {
+        const { roomId } = await joinRoomBySeed(link.seed);
+        setStoredRoom({ roomId, seed: link.seed });
+      } else {
+        const { roomId } = await joinRoomByInvite(link.roomId, link.entropy);
+        const seed = entropyToMnemonic(link.entropy, wordlist);
+        setStoredRoom({ roomId, seed });
+      }
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join chat");
@@ -175,13 +185,13 @@ export function AuthScreen() {
               {mode === "link" && (
                 <div className="space-y-2">
                   <Input
-                    placeholder="Paste invite link"
+                    placeholder="Paste invite link or URL with seed"
                     value={linkInput}
                     onChange={(event) => setLinkInput(event.target.value)}
                     disabled={busy}
                   />
                   <Button className="w-full" disabled={busy} onClick={() => void handleJoinLink()}>
-                    {busy ? "Joining…" : "Join with link"}
+                    {busy ? "Joining…" : "Join with URL"}
                   </Button>
                 </div>
               )}
