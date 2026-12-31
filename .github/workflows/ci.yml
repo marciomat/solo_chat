@@ -18,6 +18,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Jazz Inspector UI is stubbed
+        run: node scripts/stub-jazz-inspector.mjs --check
+
       - run: npx playwright install --with-deps chromium
 
       - name: Generated Jazz artifacts are current
