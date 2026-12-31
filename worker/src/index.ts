@@ -446,14 +446,23 @@ async function cleanupOrphanedImages(env: Env): Promise<void> {
   }
 }
 
+async function runScheduledCleanup(env: Env): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  const results = await Promise.allSettled([
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now).run(),
+    cleanupOrphanedImages(env),
+  ]);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("scheduled cleanup failed", result.reason);
+    }
+  }
+}
+
 export const { JazzCore, JazzBackend } = worker;
 export default {
   fetch: worker.fetch,
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(
-      cleanupOrphanedImages(env).catch((error) => {
-        console.error("orphan image cleanup failed", error);
-      }),
-    );
+    ctx.waitUntil(runScheduledCleanup(env));
   },
 };
