@@ -59,6 +59,12 @@ for (const legacyCache of ["pages-cache", "js-chunks-cache", "assets-cache", "st
 assert(remaining.ls.includes("solo-classic-cleanup-v1"), "cleanup flag missing");
 console.log("legacy Classic storage/database/cache cleanup OK");
 
+// Old Classic ?room= links redirect to the new home screen.
+await page.goto(BASE + "/chat?room=old-room-id&new=1", { waitUntil: "domcontentloaded" });
+await page.getByRole("button", { name: "Create new chat" }).waitFor({ timeout: 30000 });
+await page.waitForFunction(() => location.pathname === "/" && location.search === "", { timeout: 10000 });
+console.log("legacy ?room= link redirect OK");
+
 await ctx.close();
 await browser.close();
 console.log("LEGACY CLEANUP TEST PASSED");

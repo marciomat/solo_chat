@@ -22,6 +22,15 @@ export function SoloJazzProvider({ children }: { children: ReactNode }) {
     if (typeof navigator !== "undefined" && navigator.storage?.persist) {
       void navigator.storage.persist().catch(() => {});
     }
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("room") || url.searchParams.has("new")) {
+        url.searchParams.delete("room");
+        url.searchParams.delete("new");
+        const path = url.pathname === "/chat" ? "/" : url.pathname;
+        window.history.replaceState(null, "", `${path}${url.search}${url.hash}`);
+      }
+    }
   }, []);
 
   return (
